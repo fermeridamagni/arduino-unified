@@ -14,7 +14,8 @@ export const DEFAULT_ALS_VERSION = "0.7.7";
 export const DEFAULT_CLANGD_VERSION = "14.0.0";
 
 /**
- * Recursively copies a directory.
+ * Recursively copies a directory, preserving symlinks so header trees inside
+ * extracted archives copy cleanly without failing on symlink targets.
  */
 async function copyDirectory(src: string, dest: string): Promise<void> {
   await fs.promises.mkdir(dest, { recursive: true });
@@ -24,6 +25,10 @@ async function copyDirectory(src: string, dest: string): Promise<void> {
     const destPath = path.join(dest, entry.name);
     if (entry.isDirectory()) {
       await copyDirectory(srcPath, destPath);
+    } else if (entry.isSymbolicLink()) {
+      const linkTarget = await fs.promises.readlink(srcPath);
+      await fs.promises.rm(destPath, { force: true });
+      await fs.promises.symlink(linkTarget, destPath);
     } else {
       await fs.promises.copyFile(srcPath, destPath);
     }
@@ -90,7 +95,7 @@ export function createClangdBinary(
     defaultVersion: settings.clangdVersion || DEFAULT_CLANGD_VERSION,
     displayName: "Clangd",
     getDownloadUrl: (version, platform) =>
-      getClangdDownloadUrl(version, platform.rawPlatform),
+      getClangdDownloadUrl(version, platform.rawPlatform, platform.rawArch),
     outputChannel,
     postExtract: async (extractDir, binDir, storageRoot) => {
       // 1. Locate clangd executable in extracted archive
@@ -118,7 +123,8 @@ export function createClangdBinary(
         await copyDirectory(foundLib, targetLib);
       }
 
-      // 3. Check for clang-format in zip if present
+      // 3. Opportunistically extract clang-format if a custom/repackaged zip
+      // bundles it (official clangd GitHub releases only ship clangd + lib/).
       const clangFormatName = getBinaryName("clang-format");
       const foundFormat = await findItemRecursive(
         extractDir,

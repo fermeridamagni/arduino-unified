@@ -1,4 +1,4 @@
-import type * as vscode from "vscode";
+import * as vscode from "vscode";
 import type { BoardDiscoveryService } from "../boards/discovery";
 import type { ArduinoGrpcClient } from "../cli/grpc-client";
 import type { WebviewProvider } from "../webview/webview-provider";
@@ -22,11 +22,16 @@ export interface PlatformInfo {
  * PlatformManager provides platform (board package) search, install,
  * and uninstall via the Arduino CLI gRPC service.
  */
-export class PlatformManager {
+export class PlatformManager implements vscode.Disposable {
   private readonly outputChannel: vscode.OutputChannel;
   private readonly client: ArduinoGrpcClient;
   private readonly discovery: BoardDiscoveryService;
   private readonly webviewProvider: WebviewProvider;
+
+  private readonly _onDidChangePlatforms = new vscode.EventEmitter<void>();
+  /** Fired after a board platform install/uninstall so IntelliSense can retry/refresh. */
+  readonly onDidChangePlatforms: vscode.Event<void> =
+    this._onDidChangePlatforms.event;
 
   constructor(
     outputChannel: vscode.OutputChannel,
@@ -38,6 +43,13 @@ export class PlatformManager {
     this.client = client;
     this.discovery = discovery;
     this.webviewProvider = webviewProvider;
+  }
+
+  /**
+   * Disposes the platform change event emitter.
+   */
+  dispose(): void {
+    this._onDidChangePlatforms.dispose();
   }
 
   async openWebview() {
@@ -150,6 +162,7 @@ export class PlatformManager {
       this.outputChannel.appendLine(
         `[Platform] Installed ${platformId} successfully`
       );
+      this._onDidChangePlatforms.fire();
     } finally {
       this.discovery.resume(this.client);
     }
@@ -178,6 +191,7 @@ export class PlatformManager {
       this.outputChannel.appendLine(
         `[Platform] Uninstalled ${platformId} successfully`
       );
+      this._onDidChangePlatforms.fire();
     } finally {
       this.discovery.resume(this.client);
     }

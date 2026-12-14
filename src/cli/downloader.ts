@@ -1,5 +1,3 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
 import type * as vscode from "vscode";
 
 import { calculateChecksum as archiveCalculateChecksum } from "../toolchain/archive";
@@ -25,12 +23,10 @@ export const DEFAULT_CLI_VERSION = "1.4.1";
  */
 export class ArduinoCliDownloader {
   private readonly outputChannel: vscode.OutputChannel;
-  private readonly storagePath: string;
   private readonly managedBinary: ManagedBinary;
 
   constructor(outputChannel: vscode.OutputChannel, storagePath: string) {
     this.outputChannel = outputChannel;
-    this.storagePath = storagePath;
     this.managedBinary = new ManagedBinary({
       binaryName: "arduino-cli",
       defaultVersion: DEFAULT_CLI_VERSION,
@@ -73,11 +69,11 @@ export class ArduinoCliDownloader {
   }
 
   /**
-   * Removes the installed CLI binary and bin directory.
+   * Removes only the installed Arduino CLI binary, preserving sibling managed
+   * toolchain binaries (such as arduino-language-server and clangd) in bin/.
    */
   async uninstall(): Promise<void> {
-    const binDir = path.join(this.storagePath, "bin");
-    await fs.promises.rm(binDir, { recursive: true, force: true });
+    await this.managedBinary.uninstall();
     this.outputChannel.appendLine("[Downloader] Arduino CLI uninstalled");
   }
 }

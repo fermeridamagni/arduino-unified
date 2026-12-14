@@ -3,9 +3,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import type {
-  LanguageClientOptions,
-  ServerOptions,
+import {
+  type ClientCapabilities,
+  type LanguageClientOptions,
+  RelativePattern as LspRelativePattern,
+  TextDocumentFilter as LspTextDocumentFilter,
+  type ServerOptions,
+  State,
+  type StateChangeEvent,
 } from "vscode-languageclient/node";
 import { BoardConfigStore } from "../boards/config-store";
 import { ArduinoSettings } from "../config/settings";
@@ -15,6 +20,7 @@ import {
   ArduinoLanguageServer,
   buildAlsArgs,
   buildDocumentSelector,
+  createUnsupportedCapabilitiesScrubFeature,
   DidCompleteBuildNotification,
   type ILanguageClient,
 } from "../language/server";
@@ -22,6 +28,7 @@ import { ManagedBinary } from "../toolchain/managed-binary";
 import {
   detectPlatform,
   getAlsDownloadUrl,
+  getArchiveTypeFromUrl,
   getBinaryName,
   getClangdDownloadUrl,
 } from "../toolchain/platform";
@@ -37,14 +44,32 @@ function createMockMemento(): vscode.Memento {
 }
 
 /**
- * Language client double that records lifecycle calls and notifications.
+ * Language client double that records lifecycle calls, state transitions, and notifications.
  */
 class RecordingLanguageClient implements ILanguageClient {
   readonly notifications: Array<{ method: string; params: unknown }> = [];
+  stopCount = 0;
+  private readonly _onDidChangeState =
+    new vscode.EventEmitter<StateChangeEvent>();
+  readonly onDidChangeState: vscode.Event<StateChangeEvent> =
+    this._onDidChangeState.event;
 
   async start(): Promise<void> {}
 
-  async stop(): Promise<void> {}
+  async stop(): Promise<void> {
+    this.stopCount += 1;
+    this._onDidChangeState.fire({
+      oldState: State.Running,
+      newState: State.Stopped,
+    });
+  }
+
+  simulateCrash(): void {
+    this._onDidChangeState.fire({
+      oldState: State.Running,
+      newState: State.Stopped,
+    });
+  }
 
   sendNotification(type: unknown, params?: unknown): void {
     const method = (type as { method?: string }).method ?? String(type);
@@ -92,6 +117,7 @@ function createRecordingServer(options: {
   const settings = new ArduinoSettings();
 
   const server = new ArduinoLanguageServer({
+    alsLogOutputChannel: new MockOutputChannel("ALS Log Test") as never,
     binariesManager: undefined,
     clientFactory: (serverOpts, clientOpts) => {
       const client = new RecordingLanguageClient();
@@ -184,20 +210,52 @@ suite("Arduino Language Server & Toolchain Unit Tests", () => {
         getAlsDownloadUrl("0.7.7", win32),
         "https://github.com/arduino/arduino-language-server/releases/download/0.7.7/arduino-language-server_0.7.7_Windows_32bit.zip"
       );
+
+      // ALS 0.7.7 does not publish a Windows_ARM64 archive; fall back to 64bit
+      const winArm64 = detectPlatform("win32", "arm64");
+      assert.strictEqual(
+        getAlsDownloadUrl("0.7.7", winArm64),
+        "https://github.com/arduino/arduino-language-server/releases/download/0.7.7/arduino-language-server_0.7.7_Windows_64bit.zip"
+      );
     });
 
-    test("maps Clangd release URLs to GitHub zip releases for all platforms", () => {
+    test("maps Clangd release URLs to GitHub zip releases and guards unsupported Linux arches", () => {
       assert.strictEqual(
-        getClangdDownloadUrl("14.0.0", "darwin"),
+        getClangdDownloadUrl("14.0.0", "darwin", "arm64"),
         "https://github.com/clangd/clangd/releases/download/14.0.0/clangd-mac-14.0.0.zip"
       );
       assert.strictEqual(
-        getClangdDownloadUrl("14.0.0", "linux"),
+        getClangdDownloadUrl("14.0.0", "linux", "x64"),
         "https://github.com/clangd/clangd/releases/download/14.0.0/clangd-linux-14.0.0.zip"
       );
       assert.strictEqual(
-        getClangdDownloadUrl("14.0.0", "win32"),
+        getClangdDownloadUrl("14.0.0", "win32", "x64"),
         "https://github.com/clangd/clangd/releases/download/14.0.0/clangd-windows-14.0.0.zip"
+      );
+      assert.throws(
+        () => getClangdDownloadUrl("14.0.0", "linux", "arm64"),
+        /Linux x64/
+      );
+    });
+
+    test("getArchiveTypeFromUrl detects zip archives even on Unix platforms", () => {
+      assert.strictEqual(
+        getArchiveTypeFromUrl(
+          "https://github.com/clangd/clangd/releases/download/14.0.0/clangd-linux-14.0.0.zip"
+        ),
+        "zip"
+      );
+      assert.strictEqual(
+        getArchiveTypeFromUrl(
+          "https://github.com/clangd/clangd/releases/download/14.0.0/clangd-mac-14.0.0.zip?download=1"
+        ),
+        "zip"
+      );
+      assert.strictEqual(
+        getArchiveTypeFromUrl(
+          "https://github.com/arduino/arduino-language-server/releases/download/0.7.7/arduino-language-server_0.7.7_Linux_64bit.tar.gz"
+        ),
+        "tar.gz"
       );
     });
 
@@ -541,11 +599,62 @@ suite("Arduino Language Server & Toolchain Unit Tests", () => {
 
       server.dispose();
     });
+
+    test("stops an active server when switching to a mismatched sketch folder", async () => {
+      const validSketch = createSketchDir(tmpDir, "ValidSketch");
+      const invalidSketch = path.join(tmpDir, "Mismatched");
+      fs.mkdirSync(invalidSketch, { recursive: true });
+      fs.writeFileSync(path.join(invalidSketch, "OtherName.ino"), "");
+
+      const { captured, server } = createRecordingServer({
+        outputChannel: mockOutputChannel,
+        tmpDir,
+      });
+
+      server.handleSketchChange(validSketch);
+      server.handleSelectionChange({ ...UNO_SELECTION });
+      await waitForApply();
+      assert.strictEqual(server.isRunning(), true);
+      assert.strictEqual(captured.length, 1);
+
+      server.handleSketchChange(invalidSketch);
+      await waitForApply();
+      assert.strictEqual(server.isRunning(), false);
+      assert.strictEqual(
+        captured[0].client.stopCount,
+        1,
+        "Previous ALS instance must be stopped when switching to an invalid sketch"
+      );
+
+      server.dispose();
+    });
+
+    test("accepts legacy .pde main sketch files matching the folder name", async () => {
+      const pdeSketch = path.join(tmpDir, "LegacyBlink");
+      fs.mkdirSync(pdeSketch, { recursive: true });
+      fs.writeFileSync(
+        path.join(pdeSketch, "LegacyBlink.pde"),
+        "void setup() {}\nvoid loop() {}\n"
+      );
+
+      const { captured, server } = createRecordingServer({
+        outputChannel: mockOutputChannel,
+        tmpDir,
+      });
+
+      server.handleSketchChange(pdeSketch);
+      server.handleSelectionChange({ ...UNO_SELECTION });
+      await waitForApply();
+      assert.strictEqual(captured.length, 1);
+      assert.strictEqual(server.isRunning(), true);
+
+      server.dispose();
+    });
   });
 
   // ── 6. Document Selector Scoping ──────────────────────────────────
   suite("Document selector scopes C/C++ to sketch and libraries", () => {
-    test("buildDocumentSelector attaches ino always and cpp/c per directory", () => {
+    test("buildDocumentSelector emits LSP RelativePattern objects recognized by vscode-languageclient", () => {
       const sketchPath = path.resolve("/sketch");
       const libPath = path.resolve("/libs/A");
       const selector = buildDocumentSelector(sketchPath, [libPath, libPath]);
@@ -556,16 +665,33 @@ suite("Arduino Language Server & Toolchain Unit Tests", () => {
 
       const cppFilters = selector.filter((f) => f.language === "cpp");
       assert.strictEqual(cppFilters.length, 2, "duplicate dirs are deduped");
-      const bases = cppFilters.map((f) => (f.pattern as { base: string }).base);
-      const expectedSketchBase = vscode.Uri.file(sketchPath).fsPath;
-      const expectedLibBase = vscode.Uri.file(libPath).fsPath;
+      for (const filter of cppFilters) {
+        assert.strictEqual(
+          LspTextDocumentFilter.is(filter),
+          true,
+          "Filter must satisfy LSP TextDocumentFilter.is"
+        );
+        assert.strictEqual(
+          LspRelativePattern.is(filter.pattern),
+          true,
+          "Pattern must satisfy LSP RelativePattern.is so protocolConverter does not strip it to undefined"
+        );
+      }
+
+      const baseUris = cppFilters.map(
+        (f) => (f.pattern as { baseUri: string }).baseUri
+      );
+      const expectedSketchUri = vscode.Uri.file(sketchPath).toString();
+      const expectedLibUri = vscode.Uri.file(libPath).toString();
       assert.ok(
-        bases.some((b) => b.toLowerCase() === expectedSketchBase.toLowerCase()),
-        "sketch base must be included"
+        baseUris.some(
+          (u) => u.toLowerCase() === expectedSketchUri.toLowerCase()
+        ),
+        "sketch baseUri must be included"
       );
       assert.ok(
-        bases.some((b) => b.toLowerCase() === expectedLibBase.toLowerCase()),
-        "lib base must be included"
+        baseUris.some((u) => u.toLowerCase() === expectedLibUri.toLowerCase()),
+        "lib baseUri must be included"
       );
     });
 
@@ -585,25 +711,24 @@ suite("Arduino Language Server & Toolchain Unit Tests", () => {
       await waitForApply();
 
       assert.strictEqual(captured.length, 1);
-      const selector = captured[0].clientOptions
-        .documentSelector as unknown as Array<{
+      const selector = captured[0].clientOptions.documentSelector as Array<{
         language?: string;
-        pattern?: { base: string };
+        pattern?: { baseUri: string; pattern: string };
       }>;
-      const cppBases = selector
+      const cppBaseUris = selector
         .filter((f) => f.language === "cpp")
-        .map((f) => f.pattern?.base);
-      const expectedSketchBase = vscode.Uri.file(sketchDir).fsPath;
-      const expectedLibBase = vscode.Uri.file(libDir).fsPath;
+        .map((f) => f.pattern?.baseUri);
+      const expectedSketchUri = vscode.Uri.file(sketchDir).toString();
+      const expectedLibUri = vscode.Uri.file(libDir).toString();
       assert.ok(
-        cppBases.some(
-          (b) => b?.toLowerCase() === expectedSketchBase.toLowerCase()
+        cppBaseUris.some(
+          (u) => u?.toLowerCase() === expectedSketchUri.toLowerCase()
         ),
         "cpp files in the sketch folder must be attached"
       );
       assert.ok(
-        cppBases.some(
-          (b) => b?.toLowerCase() === expectedLibBase.toLowerCase()
+        cppBaseUris.some(
+          (u) => u?.toLowerCase() === expectedLibUri.toLowerCase()
         ),
         "cpp files in installed library folders must be attached"
       );
@@ -681,6 +806,65 @@ suite("Arduino Language Server & Toolchain Unit Tests", () => {
 
       server.dispose();
     });
+
+    test("restarts the server when board platforms change with same board", async () => {
+      const sketchDir = createSketchDir(tmpDir, "MySketch");
+      const { captured, server } = createRecordingServer({
+        outputChannel: mockOutputChannel,
+        tmpDir,
+      });
+
+      server.handleSketchChange(sketchDir);
+      server.handleSelectionChange({ ...UNO_SELECTION });
+      await waitForApply();
+      assert.strictEqual(captured.length, 1);
+
+      server.handlePlatformChange();
+      await waitForApply();
+      assert.strictEqual(
+        captured.length,
+        2,
+        "Platform install/uninstall must force an ALS restart"
+      );
+
+      server.dispose();
+    });
+
+    test("synchronizes running state and allows restart after an unexpected ALS crash", async () => {
+      const sketchDir = createSketchDir(tmpDir, "MySketch");
+      const { captured, server } = createRecordingServer({
+        outputChannel: mockOutputChannel,
+        tmpDir,
+      });
+      const runningEvents: boolean[] = [];
+      const sub = server.onDidChangeRunning((running) => {
+        runningEvents.push(running);
+      });
+
+      server.handleSketchChange(sketchDir);
+      server.handleSelectionChange({ ...UNO_SELECTION });
+      await waitForApply();
+      assert.strictEqual(server.isRunning(), true);
+      assert.deepStrictEqual(runningEvents, [true]);
+
+      // Simulate ALS exiting asynchronously after initialize (e.g. clangd crash)
+      captured[0].client.simulateCrash();
+      assert.strictEqual(
+        server.isRunning(),
+        false,
+        "isRunning() must become false when client transitions to Stopped unexpectedly"
+      );
+      assert.deepStrictEqual(runningEvents, [true, false]);
+
+      // Re-selecting the same board must now start a fresh instance instead of skipping
+      server.handleSelectionChange({ ...UNO_SELECTION });
+      await waitForApply();
+      assert.strictEqual(captured.length, 2);
+      assert.strictEqual(server.isRunning(), true);
+
+      sub.dispose();
+      server.dispose();
+    });
   });
 
   // ── 9. Daemon CLI Arguments ───────────────────────────────────────
@@ -749,10 +933,59 @@ suite("Arduino Language Server & Toolchain Unit Tests", () => {
         log: false,
       });
 
+      assert.ok(
+        args.includes("-skip-libraries-discovery-on-rebuild"),
+        "-skip-libraries-discovery-on-rebuild must be passed by default so ino/didCompleteBuild is honored"
+      );
       assert.strictEqual(args.includes("-log"), false);
       assert.strictEqual(args.includes("-logpath"), false);
       assert.strictEqual(args.includes("-cli"), false);
       assert.strictEqual(args.includes("-cli-config"), false);
+
+      const argsWithoutSkip = buildAlsArgs({
+        daemonPort: 50_051,
+        instanceId: 1,
+        clangdPath: "/clangd",
+        fqbnWithOptions: "arduino:avr:uno",
+        skipLibrariesDiscoveryOnRebuild: false,
+      });
+      assert.strictEqual(
+        argsWithoutSkip.includes("-skip-libraries-discovery-on-rebuild"),
+        false
+      );
+    });
+
+    test("capability scrub feature removes unimplemented ALS 0.7.7 workspace refresh capabilities", () => {
+      const feature = createUnsupportedCapabilitiesScrubFeature();
+      const caps = {
+        workspace: {
+          semanticTokens: { refreshSupport: true },
+          inlayHint: { refreshSupport: true },
+          foldingRange: { refreshSupport: true },
+          codeLens: { refreshSupport: true },
+          diagnostics: { refreshSupport: true },
+          applyEdit: true,
+        },
+        textDocument: {
+          semanticTokens: { dynamicRegistration: true },
+          hover: { dynamicRegistration: true },
+        },
+      } as unknown as ClientCapabilities;
+
+      feature.fillClientCapabilities(caps);
+      const serialized = JSON.parse(JSON.stringify(caps)) as {
+        workspace: Record<string, unknown>;
+        textDocument: Record<string, unknown>;
+      };
+
+      assert.strictEqual("semanticTokens" in serialized.workspace, false);
+      assert.strictEqual("inlayHint" in serialized.workspace, false);
+      assert.strictEqual("foldingRange" in serialized.workspace, false);
+      assert.strictEqual("codeLens" in serialized.workspace, false);
+      assert.strictEqual("diagnostics" in serialized.workspace, false);
+      assert.strictEqual(serialized.workspace.applyEdit, true);
+      assert.strictEqual("semanticTokens" in serialized.textDocument, false);
+      assert.ok(serialized.textDocument.hover);
     });
   });
 

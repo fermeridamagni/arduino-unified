@@ -96,6 +96,7 @@ export async function activate(
     discovery,
     webviewProvider
   );
+  context.subscriptions.push(platformManager);
   const serialMonitor = new ArduinoSerialMonitor(
     outputChannel,
     grpcClient,
@@ -145,16 +146,6 @@ export async function activate(
     )
   );
 
-  registerUploadCommands(
-    context,
-    grpcClient,
-    boardSelector,
-    configStore,
-    settings,
-    discovery,
-    outputChannel,
-    diagnosticCollection
-  );
   registerSketchCommands(context, sketchService);
 
   // Language Server, Support & Formatter
@@ -200,14 +191,21 @@ export async function activate(
   });
   context.subscriptions.push(languageServer);
 
-  // Restart IntelliSense when libraries are installed/uninstalled
-  libraryManager.onDidChangeLibraries(() => {
-    languageServer.handleLibraryChange();
-  });
+  // Restart IntelliSense when libraries or board platforms change
+  context.subscriptions.push(
+    libraryManager.onDidChangeLibraries(() => {
+      languageServer.handleLibraryChange();
+    }),
+    platformManager.onDidChangePlatforms(() => {
+      languageServer.handlePlatformChange();
+    })
+  );
 
   // Track the active sketch folder so IntelliSense follows the edited .ino
   const updateIntelliSenseSketch = (): void => {
-    resolveActiveSketchDir()
+    resolveActiveSketchDir({
+      currentSketchDir: languageServer.getCurrentSketchDir(),
+    })
       .then((sketchDir) => {
         languageServer.handleSketchChange(sketchDir);
       })
@@ -221,7 +219,7 @@ export async function activate(
     })
   );
 
-  // Compile commands need the language server to report `ino/didCompleteBuild`
+  // Compile and upload commands both report `ino/didCompleteBuild` to ALS
   registerCompileCommands(
     context,
     grpcClient,
@@ -232,18 +230,32 @@ export async function activate(
     diagnosticCollection,
     languageServer
   );
+  registerUploadCommands(
+    context,
+    grpcClient,
+    boardSelector,
+    configStore,
+    settings,
+    discovery,
+    outputChannel,
+    diagnosticCollection,
+    languageServer
+  );
 
   const formatter = new ArduinoFormatter(
     outputChannel,
     settings,
     storagePath,
-    () => languageServer.isRunning()
+    () => languageServer.isRunning(),
+    languageServer.onDidChangeRunning
   );
   context.subscriptions.push(formatter);
 
-  boardSelector.onDidChangeSelection((selection) => {
-    languageServer.handleSelectionChange(selection);
-  });
+  context.subscriptions.push(
+    boardSelector.onDidChangeSelection((selection) => {
+      languageServer.handleSelectionChange(selection);
+    })
+  );
   registerCodeActions(context);
 
   // AI Features
@@ -275,6 +287,20 @@ export async function activate(
           outputChannel.appendLine("[Config] Settings changed, syncing...");
           await cliConfig.syncToCliDaemon(grpcClient);
           await grpcClient.initInstance();
+        }
+
+        if (
+          e.affectsConfiguration("arduinoUnified.languageServer.path") ||
+          e.affectsConfiguration("arduinoUnified.languageServer.version") ||
+          e.affectsConfiguration("arduinoUnified.languageServer.log") ||
+          e.affectsConfiguration("arduinoUnified.clangd.path") ||
+          e.affectsConfiguration("arduinoUnified.clangd.version") ||
+          e.affectsConfiguration("arduinoUnified.sketchbook.path")
+        ) {
+          outputChannel.appendLine(
+            "[Config] IntelliSense settings changed, refreshing language server..."
+          );
+          languageServer.handleConfigChange();
         }
 
         if (e.affectsConfiguration("arduinoUnified.cli.path")) {
@@ -369,16 +395,6 @@ export async function activate(
         await cliConfig.syncToCliDaemon(grpcClient);
         discovery.startWatching(grpcClient);
 
-        // ── Resolve Language Server & Clangd ──────────────────────
-        await resolveAndStartLanguageServer(
-          binariesManager,
-          languageServer,
-          boardSelector,
-          settings,
-          outputChannel,
-          progress
-        );
-
         daemon.on("exit", async (code: number) => {
           try {
             await languageServer.stop();
@@ -393,6 +409,7 @@ export async function activate(
                 await grpcClient.connect(newPort);
                 await grpcClient.createInstance();
                 await grpcClient.initInstance();
+                await cliConfig.syncToCliDaemon(grpcClient);
                 discovery.startWatching(grpcClient);
                 languageServer.handleDaemonRestart();
               } else if (action === "Show Output") {
@@ -404,6 +421,26 @@ export async function activate(
               `[Daemon Exit Error] Restart attempt failed: ${exitErr}`
             );
           }
+        });
+
+        // ── Resolve Language Server & Clangd ──────────────────────
+        // Run isolated from CLI initialization so missing binaries or download
+        // errors never mark Arduino CLI as failed or block the CLI init toast.
+        resolveAndStartLanguageServer(
+          binariesManager,
+          languageServer,
+          boardSelector,
+          settings,
+          outputChannel
+        ).catch((lsError) => {
+          const message =
+            lsError instanceof Error ? lsError.message : String(lsError);
+          outputChannel.appendLine(
+            `[Init] Language server setup failed: ${message}`
+          );
+          vscode.window.showWarningMessage(
+            `Arduino IntelliSense setup failed: ${message}`
+          );
         });
 
         outputChannel.appendLine("Arduino Unified activated successfully! 🚀");
@@ -494,10 +531,8 @@ async function resolveAndStartLanguageServer(
   languageServer: ArduinoLanguageServer,
   boardSelector: BoardSelector,
   settings: ArduinoSettings,
-  outputChannel: vscode.OutputChannel,
-  progress: vscode.Progress<{ message?: string; increment?: number }>
+  outputChannel: vscode.OutputChannel
 ): Promise<void> {
-  progress.report({ message: "Resolving Language Server & Clangd..." });
   let alsPath = await binariesManager.als.resolvePath();
   let clangdPath = await binariesManager.clangd.resolvePath();
 
@@ -509,8 +544,13 @@ async function resolveAndStartLanguageServer(
     );
 
     if (shouldDownload === "Download") {
-      progress.report({ message: "Downloading language tools..." });
-      const resolved = await binariesManager.ensureBinaries(progress);
+      const resolved = await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: "Arduino Unified: Downloading IntelliSense tools...",
+        },
+        (downloadProgress) => binariesManager.ensureBinaries(downloadProgress)
+      );
       alsPath = resolved.alsPath;
       clangdPath = resolved.clangdPath;
     } else if (shouldDownload === "Set Paths Manually") {
@@ -543,7 +583,9 @@ async function resolveAndStartLanguageServer(
     languageServer.setBinaries(alsPath, clangdPath);
     // IntelliSense compiles the sketch folder, so it must know the sketch
     // before the first board-driven start.
-    const sketchDir = await resolveActiveSketchDir();
+    const sketchDir = await resolveActiveSketchDir({
+      currentSketchDir: languageServer.getCurrentSketchDir(),
+    });
     languageServer.handleSketchChange(sketchDir);
     languageServer.handleSelectionChange(boardSelector.getSelection());
   } else {

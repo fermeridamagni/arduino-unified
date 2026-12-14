@@ -7,7 +7,10 @@ import {
   type LanguageClientOptions,
   NotificationType,
   type ServerOptions,
+  State,
+  type StateChangeEvent,
   type StaticFeature,
+  type TextDocumentFilter,
 } from "vscode-languageclient/node";
 import type { BoardConfigStore } from "../boards/config-store";
 import type { BoardSelection } from "../boards/selector";
@@ -52,22 +55,29 @@ export const DidCompleteBuildNotification =
 
 /** Glob matching C/C++ sources inside the sketch or library folders. */
 const CPP_SOURCE_GLOB = "**/*.{c,cc,cpp,cxx,h,hh,hpp}";
-const CPP_LANGUAGE_IDS = ["c", "cpp"];
+const CPP_LANGUAGE_IDS = ["c", "cpp"] as const;
+const SKETCH_MAIN_EXTENSIONS = [".ino", ".pde"] as const;
 
 /**
- * Builds the document selector for the language client.
+ * Builds the LSP document selector for the language client.
  *
  * `.ino`/`.pde` documents are always attached. C/C++ documents are attached
  * only when they live inside the sketch folder, an installed-library folder,
  * or the board platform folder. Scoping by directory prevents ALS from
  * claiming C/C++ files of unrelated projects in multi-root workspaces
  * (e.g. monorepo web apps).
+ *
+ * Returns LSP `TextDocumentFilter` entries with plain `{ baseUri, pattern }`
+ * objects (not `vscode.RelativePattern` instances), because
+ * `vscode-languageclient`'s `protocolConverter.asGlobPattern` validates
+ * `typeof baseUri === "string"` and silently drops `vscode.RelativePattern`
+ * to `undefined`.
  */
 export function buildDocumentSelector(
   sketchDir: string,
   libraryDirs: string[] = []
-): vscode.DocumentFilter[] {
-  const filters: vscode.DocumentFilter[] = [
+): TextDocumentFilter[] {
+  const filters: TextDocumentFilter[] = [
     { language: "ino", scheme: "file" },
     { language: "ino", scheme: "untitled" },
   ];
@@ -83,15 +93,37 @@ export function buildDocumentSelector(
       continue;
     }
     seenDirs.add(normalizedKey);
+    const baseUri = uri.toString();
     for (const language of CPP_LANGUAGE_IDS) {
       filters.push({
         language,
         scheme: "file",
-        pattern: new vscode.RelativePattern(uri, CPP_SOURCE_GLOB),
+        pattern: {
+          baseUri,
+          pattern: CPP_SOURCE_GLOB,
+        },
       });
     }
   }
   return filters;
+}
+
+/**
+ * Checks whether a sketch directory contains a matching `<folder>.ino` or
+ * `<folder>.pde` main file required by Arduino CLI / ALS bootstrap builds.
+ */
+async function hasMatchingSketchMainFile(sketchDir: string): Promise<boolean> {
+  const folderName = path.basename(sketchDir);
+  for (const ext of SKETCH_MAIN_EXTENSIONS) {
+    const candidate = path.join(sketchDir, `${folderName}${ext}`);
+    try {
+      await fs.promises.access(candidate, fs.constants.F_OK);
+      return true;
+    } catch {
+      // Try next valid sketch extension
+    }
+  }
+  return false;
 }
 
 /**
@@ -103,13 +135,7 @@ function buildClientOptions(
   libraryDirs: string[]
 ): LanguageClientOptions {
   return {
-    // vscode.DocumentFilter[] is runtime-compatible with the LSP selector
-    // (v10 supports RelativePattern via relativePatternSupport); the types
-    // are structurally equivalent but nominal, hence the boundary cast.
-    documentSelector: buildDocumentSelector(
-      sketchDir,
-      libraryDirs
-    ) as unknown as LanguageClientOptions["documentSelector"],
+    documentSelector: buildDocumentSelector(sketchDir, libraryDirs),
     outputChannel: alsLogOutputChannel,
     // ALS treats the initialize root as the sketch root. Pointing it at the
     // sketch folder (instead of the workspace root) is what lets the CLI
@@ -134,6 +160,7 @@ export interface AlsArgsOptions {
   jobs?: number;
   log?: boolean;
   logPath?: string;
+  skipLibrariesDiscoveryOnRebuild?: boolean;
 }
 
 /**
@@ -154,6 +181,13 @@ export function buildAlsArgs(options: AlsArgsOptions): string[] {
     `${options.jobs ?? 1}`,
   ];
 
+  // ALS 0.7.7 ignores `ino/didCompleteBuild` unless this flag is set.
+  // Passing it matches Arduino IDE 2: edit-time rebuilds stay fast and
+  // full Compile/Upload builds refresh libraries.cache via didCompleteBuild.
+  if (options.skipLibrariesDiscoveryOnRebuild ?? true) {
+    args.push("-skip-libraries-discovery-on-rebuild");
+  }
+
   if (options.log) {
     args.push("-log");
     // ALS exits with a fatal error when -log is passed without -logpath
@@ -168,6 +202,7 @@ export function buildAlsArgs(options: AlsArgsOptions): string[] {
  */
 export interface ILanguageClient {
   dispose?(): void;
+  onDidChangeState?: vscode.Event<StateChangeEvent>;
   sendNotification(type: unknown, params?: unknown): void;
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -187,17 +222,17 @@ export interface DaemonInfo {
 }
 
 /**
- * Feature that removes the semantic-tokens client capabilities.
+ * Feature that removes client capabilities whose server-to-client requests
+ * cause ALS 0.7.7 to panic and exit.
  *
- * ALS 0.7.7 panics and exits when clangd sends the server-to-client request
- * `workspace/semanticTokens/refresh`, which it does whenever the client
- * declares `workspace.semanticTokens.refreshSupport` (arduino-language-server
- * issue #155, still open). ALS forwards the IDE's capabilities verbatim to
- * clangd, so scrubbing them here stops clangd from ever sending that request.
- * Semantic highlighting falls back to the TextMate grammar; completion, hover
- * and diagnostics are unaffected.
+ * ALS forwards the IDE's capabilities verbatim to clangd. ALS 0.7.7 panics on
+ * `workspace/semanticTokens/refresh` (issue #155) as well as other unimplemented
+ * `workspace/<feature>/refresh` handlers (`inlayHint`, `foldingRange`, `codeLens`,
+ * `diagnostics`) when paired with newer custom clangd binaries. Scrubbing them
+ * here prevents clangd from sending those requests while leaving completion,
+ * hover, go-to-definition, formatting, and diagnostics intact.
  */
-function createSemanticTokensScrubFeature(): StaticFeature {
+export function createUnsupportedCapabilitiesScrubFeature(): StaticFeature {
   return {
     getState: () => ({ kind: "static" }),
     clear: () => {},
@@ -206,10 +241,14 @@ function createSemanticTokensScrubFeature(): StaticFeature {
         workspace?: Record<string, unknown>;
         textDocument?: Record<string, unknown>;
       };
-      // Assigning undefined (instead of delete) still drops the keys from
-      // the JSON-serialized initialize params sent to ALS/clangd.
+      // Assigning undefined (instead of delete) drops the keys from the
+      // JSON-serialized initialize params sent to ALS/clangd.
       if (caps.workspace) {
         caps.workspace.semanticTokens = undefined;
+        caps.workspace.inlayHint = undefined;
+        caps.workspace.foldingRange = undefined;
+        caps.workspace.codeLens = undefined;
+        caps.workspace.diagnostics = undefined;
       }
       if (caps.textDocument) {
         caps.textDocument.semanticTokens = undefined;
@@ -225,6 +264,8 @@ function createSemanticTokensScrubFeature(): StaticFeature {
  */
 export class ArduinoLanguageServer implements vscode.Disposable {
   private client: ILanguageClient | null = null;
+  private clientStateDisposable: vscode.Disposable | null = null;
+  private isIntentionalStop = false;
   private readonly outputChannel: vscode.OutputChannel;
   private readonly storagePath: string;
   private readonly settings: ArduinoSettings;
@@ -294,7 +335,7 @@ export class ArduinoLanguageServer implements vscode.Disposable {
         );
         // Must be registered after the built-in features: capabilities are
         // filled in registration order, so this one runs last and wins.
-        client.registerFeature(createSemanticTokensScrubFeature());
+        client.registerFeature(createUnsupportedCapabilitiesScrubFeature());
         return client;
       });
 
@@ -326,6 +367,13 @@ export class ArduinoLanguageServer implements vscode.Disposable {
    */
   isRunning(): boolean {
     return this.isServerRunning;
+  }
+
+  /**
+   * Returns the sketch directory currently targeted or active in ALS, if any.
+   */
+  getCurrentSketchDir(): string | null {
+    return this.startedSketchDir ?? this.pendingSketchDir;
   }
 
   /**
@@ -370,6 +418,31 @@ export class ArduinoLanguageServer implements vscode.Disposable {
     this.forceNextRestart = true;
     if (this.currentSelection) {
       this.scheduleApplySelection(this.currentSelection);
+    }
+  }
+
+  /**
+   * Called after a board platform is installed or uninstalled so ALS retries
+   * bootstrap compilation with the newly available core/toolchain.
+   */
+  handlePlatformChange(): void {
+    this.forceNextRestart = true;
+    if (this.currentSelection) {
+      this.scheduleApplySelection(this.currentSelection);
+    }
+  }
+
+  /**
+   * Called when language server, clangd, or sketchbook settings change.
+   * Clears cached binary paths and forces a restart so new paths/flags apply.
+   */
+  handleConfigChange(): void {
+    this.resolvedAlsPath = null;
+    this.resolvedClangdPath = null;
+    this.forceNextRestart = true;
+    const selection = this.currentSelection ?? this.pendingSelection;
+    if (selection) {
+      this.scheduleApplySelection(selection);
     }
   }
 
@@ -468,18 +541,18 @@ export class ArduinoLanguageServer implements vscode.Disposable {
       return;
     }
 
-    const libraryDirs = await this.resolveLibraryDirs(fqbnWithOptions);
-
-    // Arduino requires the main .ino to match its folder name; the bootstrap
-    // compile inside ALS fails otherwise, so validate before launching.
-    const mainFile = path.join(sketchDir, `${path.basename(sketchDir)}.ino`);
-    try {
-      await fs.promises.access(mainFile, fs.constants.F_OK);
-    } catch {
+    // Arduino requires the main .ino/.pde to match its folder name; the
+    // bootstrap compile inside ALS fails otherwise, so validate before launch.
+    if (!(await hasMatchingSketchMainFile(sketchDir))) {
+      const folderName = path.basename(sketchDir);
       this.outputChannel.appendLine(
-        `[ALS] Sketch main file not found: ${mainFile}. Not starting IntelliSense.`
+        `[ALS] Sketch main file (${folderName}.ino or ${folderName}.pde) not found in ${sketchDir}. Stopping IntelliSense.`
       );
-      this.updateStatusBarWaiting("Sketch folder must match its .ino file");
+      await this.stop();
+      this.updateStatusBarError(
+        "Sketch folder must match its .ino file",
+        `Expected ${folderName}.ino or ${folderName}.pde inside ${sketchDir}`
+      );
       return;
     }
 
@@ -495,6 +568,8 @@ export class ArduinoLanguageServer implements vscode.Disposable {
       return;
     }
     this.forceNextRestart = false;
+
+    const libraryDirs = await this.resolveLibraryDirs(fqbnWithOptions);
 
     // Stop current server if running
     if (this.client) {
@@ -515,7 +590,10 @@ export class ArduinoLanguageServer implements vscode.Disposable {
       this.outputChannel.appendLine(
         "[ALS] Language binaries (ALS or Clangd) not resolved. Cannot start IntelliSense."
       );
-      this.updateStatusBarWaiting("Language binaries not ready");
+      this.updateStatusBarError(
+        "Language binaries not ready",
+        "Install Arduino Language Server and Clangd or configure their paths in settings."
+      );
       return;
     }
 
@@ -536,11 +614,13 @@ export class ArduinoLanguageServer implements vscode.Disposable {
       jobs: 1,
       log: this.settings.languageServerLog,
       logPath,
+      skipLibrariesDiscoveryOnRebuild: true,
     });
 
     this.outputChannel.appendLine(
       `[ALS] Starting with args: ${args.join(" ")}`
     );
+    this.updateStatusBarWaiting("Starting...");
 
     const serverOptions: ServerOptions = {
       command: alsPath,
@@ -559,9 +639,22 @@ export class ArduinoLanguageServer implements vscode.Disposable {
       libraryDirs
     );
 
+    const client = this.clientFactory(serverOptions, clientOptions);
+    this.client = client;
+    this.clientStateDisposable =
+      client.onDidChangeState?.((event) => {
+        if (
+          event.newState === State.Stopped &&
+          this.client === client &&
+          this.isServerRunning &&
+          !this.isIntentionalStop
+        ) {
+          this.handleUnexpectedStop();
+        }
+      }) ?? null;
+
     try {
-      this.client = this.clientFactory(serverOptions, clientOptions);
-      await this.client.start();
+      await client.start();
       this.isServerRunning = true;
       this.currentFqbnWithOptions = fqbnWithOptions;
       this.currentPort = daemonInfo.port;
@@ -573,13 +666,36 @@ export class ArduinoLanguageServer implements vscode.Disposable {
         `[ALS] Arduino Language Server started for ${fqbnWithOptions}`
       );
     } catch (error) {
+      this.clientStateDisposable?.dispose();
+      this.clientStateDisposable = null;
       this.isServerRunning = false;
       this.client = null;
       this._onDidChangeRunning.fire(false);
       const message = error instanceof Error ? error.message : String(error);
       this.outputChannel.appendLine(`[ALS] Failed to start: ${message}`);
-      this.updateStatusBarWaiting("IntelliSense start error");
+      this.updateStatusBarError("IntelliSense start error", message);
     }
+  }
+
+  /**
+   * Synchronizes state when ALS exits unexpectedly after `start()` resolved
+   * (for example, when its async bootstrap compile or clangd child fails).
+   */
+  private handleUnexpectedStop(): void {
+    this.clientStateDisposable?.dispose();
+    this.clientStateDisposable = null;
+    this.client = null;
+    this.isServerRunning = false;
+    this.currentFqbnWithOptions = null;
+    this.startedSketchDir = null;
+    this.outputChannel.appendLine(
+      "[ALS] Arduino Language Server stopped unexpectedly. Check the 'Arduino Language Server' output channel for details."
+    );
+    this.updateStatusBarError(
+      "IntelliSense stopped",
+      "Arduino Language Server exited unexpectedly. Check the Arduino Language Server output channel."
+    );
+    this._onDidChangeRunning.fire(false);
   }
 
   /**
@@ -591,13 +707,20 @@ export class ArduinoLanguageServer implements vscode.Disposable {
       this.debounceTimer = null;
     }
 
+    this.clientStateDisposable?.dispose();
+    this.clientStateDisposable = null;
+
     if (this.client) {
+      const clientToStop = this.client;
+      this.client = null;
+      this.isIntentionalStop = true;
       try {
-        await this.client.stop();
+        await clientToStop.stop();
       } catch (error) {
         this.outputChannel.appendLine(`[ALS] Error stopping client: ${error}`);
+      } finally {
+        this.isIntentionalStop = false;
       }
-      this.client = null;
     }
 
     this.isServerRunning = false;
@@ -654,11 +777,21 @@ export class ArduinoLanguageServer implements vscode.Disposable {
     this.statusBarItem.backgroundColor = undefined;
   }
 
+  private updateStatusBarError(message: string, tooltip?: string): void {
+    this.statusBarItem.text = `$(warning) IntelliSense: ${message}`;
+    this.statusBarItem.tooltip = tooltip ?? message;
+    this.statusBarItem.backgroundColor = new vscode.ThemeColor(
+      "statusBarItem.warningBackground"
+    );
+  }
+
   dispose(): void {
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
+    this.clientStateDisposable?.dispose();
+    this.clientStateDisposable = null;
     this.stop().catch(() => {});
     for (const d of this.disposables) {
       d.dispose();

@@ -165,6 +165,7 @@ const SKETCH_FILE_EXTENSIONS = [".ino", ".pde"];
  */
 export interface SketchDirResolutionInputs {
   activeFileName?: string | null;
+  currentSketchDir?: string | null;
   openFileNames?: readonly string[];
   workspaceFolderPaths?: readonly string[];
 }
@@ -172,6 +173,40 @@ export interface SketchDirResolutionInputs {
 function isSketchFileName(fileName: string): boolean {
   const lower = fileName.toLowerCase();
   return SKETCH_FILE_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+function sameDir(a: string, b: string): boolean {
+  const normA = path.resolve(a);
+  const normB = path.resolve(b);
+  return process.platform === "win32"
+    ? normA.toLowerCase() === normB.toLowerCase()
+    : normA === normB;
+}
+
+function isPathInsideDir(filePath: string, dirPath: string): boolean {
+  const normalizedFile = path.resolve(filePath);
+  const normalizedDir = path.resolve(dirPath);
+  const rel = path.relative(
+    process.platform === "win32" ? normalizedDir.toLowerCase() : normalizedDir,
+    process.platform === "win32" ? normalizedFile.toLowerCase() : normalizedFile
+  );
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+async function hasMatchingSketchFileInDir(dirPath: string): Promise<boolean> {
+  const folderName = path.basename(dirPath);
+  for (const ext of SKETCH_FILE_EXTENSIONS) {
+    try {
+      await fs.promises.access(
+        path.join(dirPath, `${folderName}${ext}`),
+        fs.constants.F_OK
+      );
+      return true;
+    } catch {
+      // Try next sketch extension
+    }
+  }
+  return false;
 }
 
 /**
@@ -182,9 +217,15 @@ function isSketchFileName(fileName: string): boolean {
  * matters in monorepos where the sketch sits in a subfolder (e.g.
  * apps/arduino-r4-firmware).
  *
- * Resolution order: active editor sketch file → any open sketch document →
- * workspace folder containing a top-level sketch file (preferring one that
- * matches the folder name).
+ * Resolution order:
+ * 1. Active editor is a `.ino`/`.pde` file → its folder
+ * 2. Active editor lives inside a sketch folder (or inside `currentSketchDir`)
+ *    → keeps IntelliSense attached when editing helper `.h`/`.cpp` files
+ * 3. `currentSketchDir` still has an open sketch file → stay on it instead of
+ *    jumping to another open sketch when focusing Output/README/Settings
+ * 4. Any open `.ino`/`.pde` document → its folder
+ * 5. Workspace folder containing a top-level sketch file (preferring one that
+ *    matches the folder name)
  */
 export async function resolveActiveSketchDir(
   inputs: SketchDirResolutionInputs = {}
@@ -193,6 +234,7 @@ export async function resolveActiveSketchDir(
     inputs.activeFileName === undefined
       ? (vscode.window.activeTextEditor?.document.fileName ?? null)
       : inputs.activeFileName;
+  const currentSketchDir = inputs.currentSketchDir ?? null;
   const openFileNames =
     inputs.openFileNames ??
     vscode.workspace.textDocuments?.map((doc) => doc.fileName) ??
@@ -202,8 +244,30 @@ export async function resolveActiveSketchDir(
     vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ??
     [];
 
-  if (activeFileName && isSketchFileName(activeFileName)) {
-    return path.dirname(activeFileName);
+  if (activeFileName) {
+    if (isSketchFileName(activeFileName)) {
+      return path.dirname(activeFileName);
+    }
+
+    const activeDir = path.dirname(activeFileName);
+    if (await hasMatchingSketchFileInDir(activeDir)) {
+      return activeDir;
+    }
+
+    if (currentSketchDir && isPathInsideDir(activeFileName, currentSketchDir)) {
+      return currentSketchDir;
+    }
+  }
+
+  if (
+    currentSketchDir &&
+    openFileNames.some(
+      (fileName) =>
+        isSketchFileName(fileName) &&
+        sameDir(path.dirname(fileName), currentSketchDir)
+    )
+  ) {
+    return currentSketchDir;
   }
 
   for (const fileName of openFileNames) {

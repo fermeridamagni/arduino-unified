@@ -5,6 +5,7 @@ import type * as vscode from "vscode";
 import { calculateChecksum, downloadFile, extractArchive } from "./archive";
 import {
   detectPlatform,
+  getArchiveTypeFromUrl,
   getBinaryName,
   type PlatformDescriptor,
 } from "./platform";
@@ -149,7 +150,11 @@ export class ManagedBinary {
     await fs.promises.mkdir(binDir, { recursive: true });
     await fs.promises.mkdir(tempDir, { recursive: true });
 
-    const archiveName = `archive${platform.extension}`;
+    // Derive archive format from the resolved URL so `.zip` releases on
+    // Linux/macOS (e.g. Clangd) are extracted with unzip rather than tar.
+    const archiveType = getArchiveTypeFromUrl(url);
+    const archiveExtension = archiveType === "zip" ? ".zip" : ".tar.gz";
+    const archiveName = `archive${archiveExtension}`;
     const archivePath = path.join(tempDir, archiveName);
     const extractDir = path.join(tempDir, "extracted");
     await fs.promises.mkdir(extractDir, { recursive: true });
@@ -186,7 +191,7 @@ export class ManagedBinary {
       }
 
       progress?.report({ message: `Extracting ${this.displayName}...` });
-      await extractArchive(archivePath, extractDir, platform.archiveType);
+      await extractArchive(archivePath, extractDir, archiveType);
 
       if (this.postExtractFn) {
         await this.postExtractFn(extractDir, binDir, this.storagePath);

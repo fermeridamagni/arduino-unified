@@ -105,14 +105,25 @@ export async function extractZip(
   await fs.promises.mkdir(destDir, { recursive: true });
 
   if (os.platform() === "win32") {
-    await execFileAsync("powershell", [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      "param($Path, $Dest); Expand-Archive -Force -LiteralPath $Path -DestinationPath $Dest",
-      archivePath,
-      destDir,
-    ]);
+    // Pass paths through environment variables because `powershell -Command`
+    // concatenates trailing arguments into a single command string instead of
+    // binding `param(...)`, which breaks extraction and fails on paths with spaces.
+    await execFileAsync(
+      "powershell",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Expand-Archive -Force -LiteralPath $env:ARDUINO_ARCHIVE_PATH -DestinationPath $env:ARDUINO_DEST_DIR",
+      ],
+      {
+        env: {
+          ...process.env,
+          ARDUINO_ARCHIVE_PATH: archivePath,
+          ARDUINO_DEST_DIR: destDir,
+        },
+      }
+    );
   } else {
     await execFileAsync("unzip", ["-o", archivePath, "-d", destDir]);
   }

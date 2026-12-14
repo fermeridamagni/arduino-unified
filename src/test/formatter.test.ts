@@ -78,5 +78,44 @@ suite("ArduinoFormatter Unit & Integration Tests", function () {
     test("dispose cleans up registered formatting provider disposables cleanly", () => {
       assert.doesNotThrow(() => formatter.dispose());
     });
+
+    test("unregisters fallback provider while ALS is running and re-registers when ALS stops", () => {
+      const emitter = new vscode.EventEmitter<boolean>();
+      let running = false;
+      const dynamicFormatter = new ArduinoFormatter(
+        outputChannel as never,
+        settings,
+        tmpDir,
+        () => running,
+        emitter.event
+      );
+
+      try {
+        assert.strictEqual(
+          dynamicFormatter.isFallbackRegistered(),
+          true,
+          "Fallback formatter must be registered while ALS is stopped"
+        );
+
+        running = true;
+        emitter.fire(true);
+        assert.strictEqual(
+          dynamicFormatter.isFallbackRegistered(),
+          false,
+          "Fallback formatter must unregister when ALS starts to prevent provider conflicts"
+        );
+
+        running = false;
+        emitter.fire(false);
+        assert.strictEqual(
+          dynamicFormatter.isFallbackRegistered(),
+          true,
+          "Fallback formatter must re-register when ALS stops"
+        );
+      } finally {
+        dynamicFormatter.dispose();
+        emitter.dispose();
+      }
+    });
   });
 });

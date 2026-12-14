@@ -78,14 +78,21 @@ suite("ArduinoCliDownloader & Checksum Unit Tests", () => {
       assert.strictEqual(installed, true);
     });
 
-    test("uninstall recursively removes bin directory", async () => {
+    test("uninstall removes only arduino-cli and preserves sibling toolchain binaries", async () => {
       const binPath = downloader.getCliBinaryPath();
-      await fs.promises.mkdir(path.dirname(binPath), { recursive: true });
+      const binDir = path.dirname(binPath);
+      const siblingAls = path.join(binDir, "arduino-language-server");
+      const siblingClangd = path.join(binDir, "clangd");
+      await fs.promises.mkdir(binDir, { recursive: true });
       await fs.promises.writeFile(binPath, "dummy binary", "utf8");
+      await fs.promises.writeFile(siblingAls, "als binary", "utf8");
+      await fs.promises.writeFile(siblingClangd, "clangd binary", "utf8");
 
       assert.strictEqual(await downloader.isCliInstalled(), true);
       await downloader.uninstall();
       assert.strictEqual(await downloader.isCliInstalled(), false);
+      assert.strictEqual(fs.existsSync(siblingAls), true);
+      assert.strictEqual(fs.existsSync(siblingClangd), true);
     });
 
     test("download handles HTTP / checksum errors gracefully and cleans up temp files", async () => {

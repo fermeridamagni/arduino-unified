@@ -109,23 +109,44 @@ export function getArduinoCliDownloadUrl(
 }
 
 /**
+ * Infers the archive format from a download URL so binaries whose release
+ * format differs from the OS default (e.g. Clangd `.zip` archives on Linux
+ * and macOS) are extracted with the right tool.
+ */
+export function getArchiveTypeFromUrl(url: string): "tar.gz" | "zip" {
+  const pathname = url.split(/[?#]/, 1)[0].toLowerCase();
+  if (pathname.endsWith(".zip")) {
+    return "zip";
+  }
+  return "tar.gz";
+}
+
+/**
  * Constructs the download URL for an Arduino Language Server release.
+ * Upstream ALS releases do not publish Windows ARM64 binaries, so Windows
+ * ARM64 falls back to Windows 64-bit (runs under Windows x64 emulation).
  */
 export function getAlsDownloadUrl(
   version: string,
   platform: PlatformDescriptor = detectPlatform()
 ): string {
-  const filename = `arduino-language-server_${version}_${platform.os}_${platform.arch}${platform.extension}`;
+  const arch =
+    platform.rawPlatform === "win32" && platform.rawArch === "arm64"
+      ? "64bit"
+      : platform.arch;
+  const filename = `arduino-language-server_${version}_${platform.os}_${arch}${platform.extension}`;
   return `${ALS_DOWNLOAD_BASE}/${version}/${filename}`;
 }
 
 /**
  * Constructs the download URL for a Clangd GitHub release.
- * Clangd GitHub releases provide universal/x86_64 zip archives for macOS, Linux, and Windows.
+ * Official Clangd GitHub releases ship universal binaries for macOS and
+ * x86_64 zips for Linux and Windows.
  */
 export function getClangdDownloadUrl(
   version: string,
-  platform: NodeJS.Platform = os.platform()
+  platform: NodeJS.Platform = os.platform(),
+  arch: string = os.arch()
 ): string {
   let target: string;
   switch (platform) {
@@ -133,6 +154,14 @@ export function getClangdDownloadUrl(
       target = "mac";
       break;
     case "linux":
+      // Official clangd Linux release archives only ship x86_64 binaries;
+      // fail early with an actionable message rather than downloading an
+      // unexecutable binary on ARM/32-bit Linux hosts.
+      if (arch !== "x64") {
+        throw new Error(
+          `Automatic Clangd download is only available for Linux x64 (detected: ${arch}). Install clangd via your system package manager and set 'arduinoUnified.clangd.path'.`
+        );
+      }
       target = "linux";
       break;
     case "win32":

@@ -4,6 +4,7 @@ import type { BoardDiscoveryService } from "../boards/discovery";
 import type { BoardSelector } from "../boards/selector";
 import type { ArduinoGrpcClient } from "../cli/grpc-client";
 import type { ArduinoSettings } from "../config/settings";
+import type { ArduinoLanguageServer } from "../language/server";
 import {
   ensureSketchMainFile,
   validateBoardAndPortSelection,
@@ -21,7 +22,8 @@ export function registerUploadCommands(
   settings: ArduinoSettings,
   discovery: BoardDiscoveryService,
   outputChannel: vscode.OutputChannel,
-  diagnosticCollection: vscode.DiagnosticCollection
+  diagnosticCollection: vscode.DiagnosticCollection,
+  languageServer?: ArduinoLanguageServer
 ): void {
   // Arduino: Upload Sketch
   context.subscriptions.push(
@@ -33,7 +35,8 @@ export function registerUploadCommands(
         settings,
         discovery,
         outputChannel,
-        diagnosticCollection
+        diagnosticCollection,
+        languageServer
       )
     )
   );
@@ -50,7 +53,8 @@ export function registerUploadCommands(
           settings,
           discovery,
           outputChannel,
-          diagnosticCollection
+          diagnosticCollection,
+          languageServer
         )
     )
   );
@@ -88,7 +92,8 @@ async function uploadSketch(
   settings: ArduinoSettings,
   discovery: BoardDiscoveryService,
   outputChannel: vscode.OutputChannel,
-  diagnosticCollection: vscode.DiagnosticCollection
+  diagnosticCollection: vscode.DiagnosticCollection,
+  languageServer?: ArduinoLanguageServer
 ): Promise<UploadResult | null> {
   const selection = selector.getSelection();
 
@@ -114,7 +119,8 @@ async function uploadSketch(
       configStore,
       settings,
       outputChannel,
-      diagnosticCollection
+      diagnosticCollection,
+      languageServer
     );
     if (!compileResult?.success) {
       return null; // Compile failed, abort upload
@@ -209,7 +215,8 @@ async function uploadUsingProgrammer(
   settings: ArduinoSettings,
   discovery: BoardDiscoveryService,
   outputChannel: vscode.OutputChannel,
-  diagnosticCollection: vscode.DiagnosticCollection
+  diagnosticCollection: vscode.DiagnosticCollection,
+  languageServer?: ArduinoLanguageServer
 ): Promise<void> {
   const selection = selector.getSelection();
 
@@ -243,7 +250,8 @@ async function uploadUsingProgrammer(
       configStore,
       settings,
       outputChannel,
-      diagnosticCollection
+      diagnosticCollection,
+      languageServer
     );
     if (!compileResult?.success) {
       return;
