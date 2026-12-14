@@ -123,6 +123,37 @@ suite("BoardDiscoveryService Unit Tests", () => {
       assert.strictEqual(watchCalls, 2);
     });
 
+    test("overlapping pause calls are reference-counted so watch resumes only after final resume", () => {
+      let watchCalls = 0;
+      let cancelCalls = 0;
+
+      (client as unknown as { boardListWatch: unknown }).boardListWatch =
+        () => {
+          watchCalls++;
+          return () => {
+            cancelCalls++;
+          };
+        };
+
+      discovery.startWatching(client);
+      assert.strictEqual(watchCalls, 1);
+
+      discovery.pause();
+      discovery.pause();
+      assert.strictEqual(cancelCalls, 1);
+      assert.strictEqual(discovery.isPaused(), true);
+
+      // First resume must NOT restart watching while second scope is still paused
+      discovery.resume(client);
+      assert.strictEqual(discovery.isPaused(), true);
+      assert.strictEqual(watchCalls, 1);
+
+      // Final resume restarts watching
+      discovery.resume(client);
+      assert.strictEqual(discovery.isPaused(), false);
+      assert.strictEqual(watchCalls, 2);
+    });
+
     test("handles watch stream errors by clearing active watcher and scheduling restart", () => {
       let onErrorCallback: ((error: Error) => void) | undefined;
       (client as unknown as { boardListWatch: unknown }).boardListWatch = (

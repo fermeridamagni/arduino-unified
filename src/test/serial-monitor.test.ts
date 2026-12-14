@@ -193,5 +193,69 @@ suite("ArduinoSerialMonitor Unit & Integration Tests", () => {
       );
       assert.ok(panel);
     });
+
+    test("resets connected state and notifies plotter when serial stream errors or ends", async () => {
+      selector.selectBoard({
+        name: "Arduino Uno",
+        fqbn: "arduino:avr:uno",
+      });
+      selector.selectPort({
+        address: "/dev/ttyACM0",
+        protocol: "serial",
+        protocolLabel: "Serial Port",
+        hardwareId: "",
+        properties: {},
+        boards: [{ name: "Arduino Uno", fqbn: "arduino:avr:uno" }],
+      });
+
+      const postedMessages: unknown[] = [];
+      const mockWebviewProvider = {
+        openWebview: async () => ({
+          webview: {
+            postMessage: async (msg: unknown) => {
+              postedMessages.push(msg);
+              return true;
+            },
+          },
+          onDidDispose: () => {},
+        }),
+      };
+
+      let openCount = 0;
+      let onErrorCb: ((err: Error) => void) | undefined;
+      (client as unknown as { openMonitor: unknown }).openMonitor = () => {
+        openCount += 1;
+        return {
+          write: () => {},
+          onData: () => {},
+          onError: (cb: (err: Error) => void) => {
+            onErrorCb = cb;
+          },
+          onEnd: () => {},
+          cancel: () => {},
+        };
+      };
+
+      await monitor.openPlotterWebview(mockWebviewProvider as never);
+      await monitor.connect();
+
+      assert.strictEqual(
+        openCount,
+        1,
+        "connect() must open the gRPC monitor stream only once"
+      );
+      assert.strictEqual(monitor.isConnected(), true);
+
+      onErrorCb?.(new Error("USB cable unplugged"));
+      assert.strictEqual(monitor.isConnected(), false);
+      assert.ok(
+        postedMessages.some(
+          (m) =>
+            (m as { type?: string; status?: string }).type === "SERIAL_STATE" &&
+            (m as { status?: string }).status === "error"
+        ),
+        "Plotter webview must receive SERIAL_STATE error when stream fails"
+      );
+    });
   });
 });

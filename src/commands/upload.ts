@@ -9,6 +9,10 @@ import {
   ensureSketchMainFile,
   validateBoardAndPortSelection,
 } from "../sketches/sketch-service";
+import {
+  type ExtensionStateStore,
+  formatFriendlyError,
+} from "../state/extension-state";
 import { compileSketch, getSketchPath } from "./compile";
 
 /**
@@ -23,7 +27,8 @@ export function registerUploadCommands(
   discovery: BoardDiscoveryService,
   outputChannel: vscode.OutputChannel,
   diagnosticCollection: vscode.DiagnosticCollection,
-  languageServer?: ArduinoLanguageServer
+  languageServer?: ArduinoLanguageServer,
+  stateStore?: ExtensionStateStore
 ): void {
   // Arduino: Upload Sketch
   context.subscriptions.push(
@@ -36,7 +41,8 @@ export function registerUploadCommands(
         discovery,
         outputChannel,
         diagnosticCollection,
-        languageServer
+        languageServer,
+        stateStore
       )
     )
   );
@@ -54,7 +60,8 @@ export function registerUploadCommands(
           discovery,
           outputChannel,
           diagnosticCollection,
-          languageServer
+          languageServer,
+          stateStore
         )
     )
   );
@@ -93,8 +100,18 @@ async function uploadSketch(
   discovery: BoardDiscoveryService,
   outputChannel: vscode.OutputChannel,
   diagnosticCollection: vscode.DiagnosticCollection,
-  languageServer?: ArduinoLanguageServer
+  languageServer?: ArduinoLanguageServer,
+  stateStore?: ExtensionStateStore
 ): Promise<UploadResult | null> {
+  if (stateStore) {
+    try {
+      await stateStore.waitUntilCliReady();
+    } catch (error) {
+      const friendly = formatFriendlyError(error);
+      await vscode.window.showErrorMessage(friendly.message);
+      return null;
+    }
+  }
   const selection = selector.getSelection();
 
   if (
@@ -120,7 +137,9 @@ async function uploadSketch(
       settings,
       outputChannel,
       diagnosticCollection,
-      languageServer
+      languageServer,
+      undefined,
+      stateStore
     );
     if (!compileResult?.success) {
       return null; // Compile failed, abort upload
@@ -216,8 +235,18 @@ async function uploadUsingProgrammer(
   discovery: BoardDiscoveryService,
   outputChannel: vscode.OutputChannel,
   diagnosticCollection: vscode.DiagnosticCollection,
-  languageServer?: ArduinoLanguageServer
+  languageServer?: ArduinoLanguageServer,
+  stateStore?: ExtensionStateStore
 ): Promise<void> {
+  if (stateStore) {
+    try {
+      await stateStore.waitUntilCliReady();
+    } catch (error) {
+      const friendly = formatFriendlyError(error);
+      await vscode.window.showErrorMessage(friendly.message);
+      return;
+    }
+  }
   const selection = selector.getSelection();
 
   if (
@@ -251,7 +280,9 @@ async function uploadUsingProgrammer(
       settings,
       outputChannel,
       diagnosticCollection,
-      languageServer
+      languageServer,
+      undefined,
+      stateStore
     );
     if (!compileResult?.success) {
       return;

@@ -8,6 +8,10 @@ import {
   ensureSketchMainFile,
   validateBoardAndPortSelection,
 } from "../sketches/sketch-service";
+import {
+  type ExtensionStateStore,
+  formatFriendlyError,
+} from "../state/extension-state";
 
 /**
  * Parsed compile error with file location.
@@ -31,6 +35,7 @@ export interface CompileResult {
     size: number;
     maxSize: number;
   }>;
+  missingPlatformId?: string;
   success: boolean;
   usedLibraries?: Array<{ name: string; version: string }>;
 }
@@ -46,7 +51,8 @@ export function registerCompileCommands(
   settings: ArduinoSettings,
   outputChannel: vscode.OutputChannel,
   diagnosticCollection: vscode.DiagnosticCollection,
-  languageServer?: ArduinoLanguageServer
+  languageServer?: ArduinoLanguageServer,
+  stateStore?: ExtensionStateStore
 ): void {
   // Arduino: Compile Sketch
   context.subscriptions.push(
@@ -58,7 +64,9 @@ export function registerCompileCommands(
         settings,
         outputChannel,
         diagnosticCollection,
-        languageServer
+        languageServer,
+        undefined,
+        stateStore
       )
     )
   );
@@ -74,7 +82,8 @@ export function registerCompileCommands(
         outputChannel,
         diagnosticCollection,
         languageServer,
-        { exportBinary: true }
+        { exportBinary: true },
+        stateStore
       )
     )
   );
@@ -91,8 +100,18 @@ async function compileSketch(
   outputChannel: vscode.OutputChannel,
   diagnosticCollection: vscode.DiagnosticCollection,
   languageServer?: ArduinoLanguageServer,
-  options?: { exportBinary?: boolean }
+  options?: { exportBinary?: boolean },
+  stateStore?: ExtensionStateStore
 ): Promise<CompileResult | null> {
+  if (stateStore) {
+    try {
+      await stateStore.waitUntilCliReady();
+    } catch (error) {
+      const friendly = formatFriendlyError(error);
+      await vscode.window.showErrorMessage(friendly.message);
+      return null;
+    }
+  }
   const selection = selector.getSelection();
 
   if (
@@ -205,6 +224,7 @@ async function compileSketch(
         const parsedErrors = parseCompileErrors(stderrBuffer);
         errors.push(...parsedErrors);
 
+        const friendly = formatFriendlyError(error);
         const message = error instanceof Error ? error.message : String(error);
         outputChannel.appendLine("");
         outputChannel.appendLine(`❌ Compilation failed: ${message}`);
@@ -212,6 +232,7 @@ async function compileSketch(
         return {
           success: false,
           errors,
+          missingPlatformId: friendly.missingPlatformId,
         };
       }
     }
@@ -222,6 +243,17 @@ async function compileSketch(
 
   if (result.success) {
     await vscode.window.showInformationMessage("Compilation successful!");
+  } else if (result.missingPlatformId) {
+    const action = await vscode.window.showErrorMessage(
+      `Platform '${result.missingPlatformId}' is not installed. Install it to compile for this board.`,
+      "Install Platform",
+      "Show Output"
+    );
+    if (action === "Install Platform") {
+      await vscode.commands.executeCommand("arduinoUnified.installPlatform");
+    } else if (action === "Show Output") {
+      outputChannel.show();
+    }
   } else {
     const action = await vscode.window.showErrorMessage(
       "Compilation failed. See output for details.",

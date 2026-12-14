@@ -31,6 +31,7 @@ import {
   resolveActiveSketchDir,
   SketchService,
 } from "./sketches/sketch-service";
+import { ExtensionStateStore } from "./state/extension-state";
 import { WebviewProvider } from "./webview/webview-provider";
 
 /**
@@ -71,37 +72,50 @@ export async function activate(
     vscode.languages.createDiagnosticCollection("arduino");
   context.subscriptions.push(diagnosticCollection);
 
+  // ── Centralized Runtime State ─────────────────────────────
+  const stateStore = new ExtensionStateStore();
+  context.subscriptions.push(stateStore);
+  stateStore.setCliState("initializing");
+
   // ── Board Discovery, Selector & Store ─────────────────────
   const discovery = new BoardDiscoveryService(outputChannel);
   context.subscriptions.push({ dispose: () => discovery.dispose() });
 
-  const boardSelector = new BoardSelector(outputChannel, discovery);
+  const boardSelector = new BoardSelector(
+    outputChannel,
+    discovery,
+    context.workspaceState
+  );
   context.subscriptions.push(boardSelector);
 
   const configStore = new BoardConfigStore(context.globalState);
 
   // ── Webview Provider & Core Services ──────────────────────
   const webviewProvider = new WebviewProvider(context);
+  context.subscriptions.push(webviewProvider);
   const sketchService = new SketchService(outputChannel, grpcClient, settings);
   const libraryManager = new LibraryManager(
     outputChannel,
     grpcClient,
     discovery,
-    webviewProvider
+    webviewProvider,
+    stateStore
   );
   context.subscriptions.push(libraryManager);
   const platformManager = new PlatformManager(
     outputChannel,
     grpcClient,
     discovery,
-    webviewProvider
+    webviewProvider,
+    stateStore
   );
   context.subscriptions.push(platformManager);
   const serialMonitor = new ArduinoSerialMonitor(
     outputChannel,
     grpcClient,
     boardSelector,
-    settings
+    settings,
+    stateStore
   );
   const debugProvider = new ArduinoDebugProvider(
     outputChannel,
@@ -198,6 +212,9 @@ export async function activate(
     }),
     platformManager.onDidChangePlatforms(() => {
       languageServer.handlePlatformChange();
+    }),
+    languageServer.onDidChangeRunning((running) => {
+      stateStore.setLanguageServerRunning(running);
     })
   );
 
@@ -228,7 +245,8 @@ export async function activate(
     settings,
     outputChannel,
     diagnosticCollection,
-    languageServer
+    languageServer,
+    stateStore
   );
   registerUploadCommands(
     context,
@@ -239,7 +257,8 @@ export async function activate(
     discovery,
     outputChannel,
     diagnosticCollection,
-    languageServer
+    languageServer,
+    stateStore
   );
 
   const formatter = new ArduinoFormatter(
@@ -334,6 +353,7 @@ export async function activate(
           outputChannel.appendLine(
             "[Init] Arduino CLI not configured. Extension will have limited functionality."
           );
+          stateStore.setCliState("missing");
           versionStatusBar.text = "$(warning) Arduino CLI: Not installed";
           versionStatusBar.backgroundColor = new vscode.ThemeColor(
             "statusBarItem.warningBackground"
@@ -394,10 +414,15 @@ export async function activate(
 
         await cliConfig.syncToCliDaemon(grpcClient);
         discovery.startWatching(grpcClient);
+        stateStore.setCliState("ready");
 
         daemon.on("exit", async (code: number) => {
           try {
             await languageServer.stop();
+            stateStore.setCliState(
+              "error",
+              `Arduino CLI daemon exited unexpectedly (code ${code}).`
+            );
             if (code !== 0) {
               const action = await vscode.window.showErrorMessage(
                 `Arduino CLI daemon exited unexpectedly (code ${code}).`,
@@ -405,18 +430,23 @@ export async function activate(
                 "Show Output"
               );
               if (action === "Restart") {
+                stateStore.setCliState("restarting");
                 const newPort = await daemon.restart(cliPath, configPath);
                 await grpcClient.connect(newPort);
                 await grpcClient.createInstance();
                 await grpcClient.initInstance();
                 await cliConfig.syncToCliDaemon(grpcClient);
                 discovery.startWatching(grpcClient);
+                stateStore.setCliState("ready");
                 languageServer.handleDaemonRestart();
               } else if (action === "Show Output") {
                 outputChannel.show();
               }
             }
           } catch (exitErr) {
+            const msg =
+              exitErr instanceof Error ? exitErr.message : String(exitErr);
+            stateStore.setCliState("error", msg);
             outputChannel.appendLine(
               `[Daemon Exit Error] Restart attempt failed: ${exitErr}`
             );
@@ -446,6 +476,7 @@ export async function activate(
         outputChannel.appendLine("Arduino Unified activated successfully! 🚀");
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        stateStore.setCliState("error", message);
         outputChannel.appendLine(`[Init] Activation error: ${message}`);
         versionStatusBar.text = "$(error) Arduino CLI: Error";
         versionStatusBar.backgroundColor = new vscode.ThemeColor(

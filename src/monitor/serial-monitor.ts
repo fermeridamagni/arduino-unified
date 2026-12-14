@@ -1,8 +1,19 @@
+import * as fs from "node:fs";
 import * as vscode from "vscode";
 import type { BoardSelector } from "../boards/selector";
 import type { ArduinoGrpcClient } from "../cli/grpc-client";
 import type { ArduinoSettings, LineEnding } from "../config/settings";
+import type {
+  ExtensionStateStore,
+  SerialMonitorStatus,
+} from "../state/extension-state";
+import type {
+  SerialPlotterHostMessage,
+  SerialPlotterWebviewRequest,
+} from "../webview/protocol";
 import type { WebviewProvider } from "../webview/webview-provider";
+
+const PLOTTER_PANEL_ID = "arduinoUnified.serialPlotter";
 
 /**
  * Line ending byte sequences.
@@ -23,6 +34,7 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
   private readonly client: ArduinoGrpcClient;
   private readonly selector: BoardSelector;
   private readonly settings: ArduinoSettings;
+  private readonly stateStore?: ExtensionStateStore;
   private readonly disposables: vscode.Disposable[] = [];
 
   private terminal: vscode.Terminal | null = null;
@@ -30,10 +42,16 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
   private monitorConnection: {
     write: (data: Uint8Array) => void;
     onData: (callback: (data: Uint8Array) => void) => void;
+    onError?: (callback: (error: Error) => void) => void;
+    onEnd?: (callback: () => void) => void;
     cancel: () => void;
   } | null = null;
   private connected = false;
   private paused = false;
+  private connectionStatus: SerialMonitorStatus = "disconnected";
+  private lastStatusMessage?: string;
+  private activePortAddress?: string;
+  private activeBaudRate?: number;
   private currentWebviewPanel?: vscode.WebviewPanel;
 
   /** Stores recent serial output for AI analysis */
@@ -44,12 +62,14 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
     outputChannel: vscode.OutputChannel,
     client: ArduinoGrpcClient,
     selector: BoardSelector,
-    settings: ArduinoSettings
+    settings: ArduinoSettings,
+    stateStore?: ExtensionStateStore
   ) {
     this.outputChannel = outputChannel;
     this.client = client;
     this.selector = selector;
     this.settings = settings;
+    this.stateStore = stateStore;
 
     this.registerCommands();
   }
@@ -74,13 +94,21 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
       return;
     }
 
-    // Close existing terminal
+    // Close existing terminal/connection cleanly
     this.disconnect();
 
     const writeEmitter = new vscode.EventEmitter<string>();
     this.writeEmitter = writeEmitter;
 
     const baudRate = this.settings.monitorBaudRate;
+    let monitorStarted = false;
+    const ensureStarted = (): void => {
+      if (monitorStarted) {
+        return;
+      }
+      monitorStarted = true;
+      this.startMonitor(selection.portAddress, selection.fqbn, baudRate);
+    };
 
     const pty: vscode.Pseudoterminal = {
       onDidWrite: writeEmitter.event,
@@ -90,7 +118,7 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
             `\x1b[90mPort: ${selection.portAddress} | Baud: ${baudRate}\x1b[0m\r\n` +
             "\x1b[90mPress Ctrl+C to disconnect\x1b[0m\r\n\r\n"
         );
-        this.startMonitor(selection.portAddress, selection.fqbn, baudRate);
+        ensureStarted();
       },
       close: () => {
         this.disconnect();
@@ -106,7 +134,10 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
       iconPath: new vscode.ThemeIcon("plug"),
     });
 
-    this.startMonitor(selection.portAddress, selection.fqbn, baudRate);
+    // Guarantee startup even in environments where createTerminal does not
+    // invoke pty.open synchronously (e.g. unit test mocks); guarded so
+    // openMonitor is only called once.
+    ensureStarted();
     this.terminal.show();
     vscode.commands.executeCommand(
       "setContext",
@@ -124,8 +155,11 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
       this.monitorConnection = null;
     }
     this.connected = false;
+    this.paused = false;
     this.writeEmitter?.fire("\r\n\x1b[1;33m── Disconnected ──\x1b[0m\r\n");
+    this.writeEmitter?.dispose();
     this.writeEmitter = null;
+    this.updateMonitorState("disconnected");
     vscode.commands.executeCommand(
       "setContext",
       "arduinoUnified.serialMonitorOpen",
@@ -145,6 +179,7 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
       this.writeEmitter?.fire(
         "\r\n\x1b[90m── Monitor paused for upload ──\x1b[0m\r\n"
       );
+      this.updateMonitorState("paused", "Paused for upload");
     }
   }
 
@@ -157,6 +192,7 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
       const selection = this.selector.getSelection();
       if (selection.portAddress && selection.fqbn) {
         this.writeEmitter.fire("\x1b[90m── Monitor resuming... ──\x1b[0m\r\n");
+        this.updateMonitorState("connecting", "Reconnecting...");
         // Small delay to let the board reinitialize
         await new Promise((resolve) => setTimeout(resolve, 2000));
         this.startMonitor(
@@ -231,7 +267,7 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
   }
 
   /**
-   * Opens the Serial Plotter Webview and attaches it for data stream relay.
+   * Opens the Serial Plotter Webview and attaches it for data and state relay.
    */
   async openPlotterWebview(webviewProvider: WebviewProvider) {
     if (!this.connected) {
@@ -240,18 +276,44 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
       );
     }
 
-    this.currentWebviewPanel = await webviewProvider.openWebview(
-      "arduinoUnified.serialPlotter",
+    const panel = await webviewProvider.openWebview(
+      PLOTTER_PANEL_ID,
       "Arduino: Serial Plotter",
       "plotter",
       vscode.ViewColumn.Two
     );
+    this.currentWebviewPanel = panel;
 
-    this.currentWebviewPanel.onDidDispose(() => {
-      this.currentWebviewPanel = undefined;
+    panel.onDidDispose(() => {
+      if (this.currentWebviewPanel === panel) {
+        this.currentWebviewPanel = undefined;
+      }
     });
 
-    return this.currentWebviewPanel;
+    webviewProvider.setMessageHandler?.<SerialPlotterWebviewRequest>(
+      PLOTTER_PANEL_ID,
+      panel,
+      async (message) => {
+        if (message.type === "SERIAL_PLOTTER_READY") {
+          this.postPlotterState();
+        } else if (message.type === "SERIAL_EXPORT_CSV") {
+          const uri = await vscode.window.showSaveDialog({
+            defaultUri: vscode.Uri.file("serial-plotter-data.csv"),
+            filters: { "CSV Files": ["csv"] },
+            saveLabel: "Export CSV",
+          });
+          if (uri) {
+            await fs.promises.writeFile(uri.fsPath, message.csv, "utf8");
+            vscode.window.showInformationMessage(
+              `Exported serial data to ${uri.fsPath}`
+            );
+          }
+        }
+      }
+    );
+
+    this.postPlotterState();
+    return panel;
   }
 
   /**
@@ -265,16 +327,21 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
     if (this.connected) {
       return;
     }
+    this.activePortAddress = portAddress;
+    this.activeBaudRate = baudRate;
+    this.updateMonitorState("connecting");
+
     try {
-      this.monitorConnection = this.client.openMonitor(
+      const connection = this.client.openMonitor(
         { address: portAddress, protocol: "serial" },
         fqbn,
         { baudrate: String(baudRate) }
       );
-
+      this.monitorConnection = connection;
       this.connected = true;
+      this.updateMonitorState("connected");
 
-      this.monitorConnection.onData((data) => {
+      connection.onData((data) => {
         const text = new TextDecoder().decode(data);
         const displayText = this.formatOutput(text);
         this.writeEmitter?.fire(displayText);
@@ -292,10 +359,51 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
 
         // Relay to Plotter Webview if open
         if (this.currentWebviewPanel) {
-          this.currentWebviewPanel.webview.postMessage({
+          const msg: SerialPlotterHostMessage = {
             type: "SERIAL_DATA",
             data: text,
-          });
+          };
+          this.currentWebviewPanel.webview.postMessage(msg);
+        }
+      });
+
+      connection.onError?.((error) => {
+        if (this.monitorConnection !== connection) {
+          return;
+        }
+        this.monitorConnection = null;
+        this.connected = false;
+        this.writeEmitter?.fire(
+          `\r\n\x1b[1;31m── Connection error: ${error.message} ──\x1b[0m\r\n`
+        );
+        this.outputChannel.appendLine(
+          `[Monitor] Stream error: ${error.message}`
+        );
+        this.updateMonitorState("error", error.message);
+        vscode.commands.executeCommand(
+          "setContext",
+          "arduinoUnified.serialMonitorOpen",
+          false
+        );
+      });
+
+      connection.onEnd?.(() => {
+        if (this.monitorConnection !== connection) {
+          return;
+        }
+        this.monitorConnection = null;
+        this.connected = false;
+        if (!this.paused) {
+          this.writeEmitter?.fire(
+            "\r\n\x1b[1;33m── Port disconnected ──\x1b[0m\r\n"
+          );
+          this.outputChannel.appendLine("[Monitor] Stream ended");
+          this.updateMonitorState("disconnected", "Port disconnected");
+          vscode.commands.executeCommand(
+            "setContext",
+            "arduinoUnified.serialMonitorOpen",
+            false
+          );
         }
       });
 
@@ -304,11 +412,46 @@ export class ArduinoSerialMonitor implements vscode.Disposable {
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      this.connected = false;
+      this.monitorConnection = null;
       this.writeEmitter?.fire(
         `\r\n\x1b[1;31mFailed to connect: ${message}\x1b[0m\r\n`
       );
       this.outputChannel.appendLine(`[Monitor] Connection failed: ${message}`);
+      this.updateMonitorState("error", message);
     }
+  }
+
+  /**
+   * Synchronizes monitor status with ExtensionStateStore and the Serial Plotter.
+   */
+  private updateMonitorState(
+    status: SerialMonitorStatus,
+    message?: string
+  ): void {
+    this.connectionStatus = status;
+    this.lastStatusMessage = message;
+    this.stateStore?.setSerialMonitorState({
+      status,
+      portAddress: this.activePortAddress,
+      baudRate: this.activeBaudRate,
+      message,
+    });
+    this.postPlotterState();
+  }
+
+  private postPlotterState(): void {
+    if (!this.currentWebviewPanel) {
+      return;
+    }
+    const msg: SerialPlotterHostMessage = {
+      type: "SERIAL_STATE",
+      status: this.connectionStatus,
+      portAddress: this.activePortAddress,
+      baudRate: this.activeBaudRate,
+      message: this.lastStatusMessage,
+    };
+    this.currentWebviewPanel.webview.postMessage(msg);
   }
 
   /**

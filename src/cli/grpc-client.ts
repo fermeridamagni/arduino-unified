@@ -636,6 +636,8 @@ export class ArduinoGrpcClient extends EventEmitter {
   ): {
     write: (data: Uint8Array) => void;
     onData: (callback: (data: Uint8Array) => void) => void;
+    onError: (callback: (error: Error) => void) => void;
+    onEnd: (callback: () => void) => void;
     cancel: () => void;
   } {
     if (!this.service) {
@@ -674,11 +676,29 @@ export class ArduinoGrpcClient extends EventEmitter {
     call.write(openMessage);
 
     const dataCallbacks: ((data: Uint8Array) => void)[] = [];
+    const errorCallbacks: ((error: Error) => void)[] = [];
+    const endCallbacks: (() => void)[] = [];
+
     call.on("data", (response: { rxData?: Uint8Array }) => {
       if (response.rxData) {
         for (const cb of dataCallbacks) {
           cb(response.rxData);
         }
+      }
+    });
+
+    call.on("error", (err: grpc.ServiceError) => {
+      if (err.code === grpc.status.CANCELLED) {
+        return;
+      }
+      for (const cb of errorCallbacks) {
+        cb(err);
+      }
+    });
+
+    call.on("end", () => {
+      for (const cb of endCallbacks) {
+        cb();
       }
     });
 
@@ -688,6 +708,12 @@ export class ArduinoGrpcClient extends EventEmitter {
       },
       onData: (callback: (data: Uint8Array) => void) => {
         dataCallbacks.push(callback);
+      },
+      onError: (callback: (error: Error) => void) => {
+        errorCallbacks.push(callback);
+      },
+      onEnd: (callback: () => void) => {
+        endCallbacks.push(callback);
       },
       cancel: () => {
         call.cancel();

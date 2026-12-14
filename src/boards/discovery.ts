@@ -44,7 +44,7 @@ export class BoardDiscoveryService extends EventEmitter {
   private cancelWatch: (() => void) | null = null;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private ports: Map<string, DetectedPort> = new Map();
-  private paused = false;
+  private pauseDepth = 0;
 
   constructor(outputChannel: vscode.OutputChannel) {
     super();
@@ -85,7 +85,7 @@ export class BoardDiscoveryService extends EventEmitter {
         this.clearRestartTimer();
         this.restartTimer = setTimeout(() => {
           this.restartTimer = null;
-          if (!this.paused) {
+          if (this.pauseDepth === 0) {
             this.startWatching(client);
           }
         }, 3000);
@@ -107,18 +107,31 @@ export class BoardDiscoveryService extends EventEmitter {
 
   /**
    * Temporarily pauses discovery (e.g., during uploads/installations).
+   * Reference-counted so overlapping operations only resume watching once
+   * every caller has finished.
    */
   pause(): void {
-    this.paused = true;
+    this.pauseDepth += 1;
     this.stopWatching();
   }
 
   /**
-   * Resumes discovery after a pause.
+   * Resumes discovery once all active pause scopes have completed.
    */
   resume(client: ArduinoGrpcClient): void {
-    this.paused = false;
-    this.startWatching(client);
+    if (this.pauseDepth > 0) {
+      this.pauseDepth -= 1;
+    }
+    if (this.pauseDepth === 0) {
+      this.startWatching(client);
+    }
+  }
+
+  /**
+   * Returns true if discovery is currently paused by one or more callers.
+   */
+  isPaused(): boolean {
+    return this.pauseDepth > 0;
   }
 
   /**

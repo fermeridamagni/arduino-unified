@@ -55,4 +55,65 @@
 	.oled-input {
 		@apply bg-[#050505] border border-[#222222] hover:border-[#333333] focus:border-[#00979C] text-arduino-text px-4 py-2 rounded-lg outline-none transition-colors w-full focus:ring-1 focus:ring-[#00979C];
 	}
+
+	.oled-progress {
+		appearance: none;
+		border: 0 solid;
+		overflow: clip;
+		width: 100%;
+		height: 6px;
+		border-radius: 1e5px;
+		background: #1a1a1a;
+		container-type: inline-size;
+		--progress-bar-indeterminate-size: 32%;
+		--progress-bar-indeterminate-animation-duration: 1.4s;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.oled-progress {
+			--progress-bar-indeterminate-animation-duration: 8s;
+		}
+	}
+
+	.oled-progress::-webkit-progress-bar {
+		background: transparent;
+	}
+
+	.oled-progress::-webkit-progress-value {
+		background: #00979c;
+		border-radius: 1e5px;
+		transition: inline-size 0.25s ease-out;
+		animation: var(--progress-bar-animation, revert-rule);
+	}
+
+	.oled-progress::-moz-progress-bar {
+		background: #00979c;
+		border-radius: 1e5px;
+		transition: inline-size 0.25s ease-out;
+		animation: var(--progress-bar-animation, revert-rule);
+	}
+
+	.oled-progress:indeterminate {
+		--progress-bar-animation: oled-progress-indeterminate
+			var(--progress-bar-indeterminate-animation-duration) infinite linear;
+	}
+
+	.oled-progress:dir(rtl) {
+		--progress-bar-animation: oled-progress-indeterminate
+			var(--progress-bar-indeterminate-animation-duration) infinite linear
+			reverse;
+	}
+}
+
+@keyframes oled-progress-indeterminate {
+	from {
+		inline-size: var(--progress-bar-indeterminate-size);
+		margin-right: auto;
+		translate: -100%;
+	}
+	to {
+		inline-size: var(--progress-bar-indeterminate-size);
+		margin-right: auto;
+		translate: 100cqi;
+	}
 }
