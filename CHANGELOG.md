@@ -1,5 +1,56 @@
 # Changelog
 
+## v1.2.0 - 2026-12-14
+
+Compared to `v1.1.2`
+
+### Summary
+
+Arduino Unified **v1.2.0** delivers real-time Arduino IntelliSense powered by the official Arduino Language Server and Clangd, alongside a major overhaul of extension/webview state management and serial monitor reliability.
+
+- **Real-Time IntelliSense with Arduino Language Server & Clangd**: Replaces the legacy stub client with a full `vscode-languageclient` integration backed by auto-managed `arduino-language-server` (`0.7.7`) and `clangd` (`14.0.0`) binaries. Includes cross-platform toolchain downloading and archive extraction (with Windows PowerShell zip handling, Linux Clangd `.zip`/symlink support, Windows ARM64 fallback, and safe uninstall), a dedicated `.ino` TextMate grammar, new configuration settings (`languageServer.version`, `clangd.version`, `languageServer.log`), directory-scoped `RelativePattern` document selectors, build-completion refresh (`ino/didCompleteBuild`), dynamic fallback formatter handoff, sticky multi-sketch focus, `.pde` support, and automatic restart on platform or settings changes.
+- **Unified Extension & Webview State Management**: Adds `ExtensionStateStore` for CLI readiness guards, exclusive operation tracking, VS Code context keys, friendly error classification, and a one-click **Install Platform** recovery action when compilation fails due to a missing core. Introduces a shared discriminated-union webview protocol and single-handler `WebviewProvider.setMessageHandler()` to prevent duplicate listeners. Migrates both **Board Manager** and **Library Manager** webviews to `packageManagerReducer` with dismissible error banners, one-click retry, semantic progress bars, stale-search cancellation, index refresh, fixed library uninstall version selection, and richer board-derived platform descriptions.
+- **Board Discovery, Serial Monitor & Serial Plotter Improvements**: Makes `BoardDiscoveryService` pause/resume reference-counted, adds disconnected-port status and `workspaceState` persistence to `BoardSelector`, improves serial stream error/end tracking across `ArduinoGrpcClient` and `ArduinoSerialMonitor` (removing a duplicate `startMonitor` call), and wires `SERIAL_STATE` syncing, CSV export, and `ResizeObserver` sizing into the Serial Plotter.
+- **Test Suite, Tooling & CI Modernization**: Moves the test suite to a top-level `test/` directory, expands regression coverage for IntelliSense, state store, webview reducer, discovery, formatter, sketch service, and serial monitor, updates workspace/CI tooling to pnpm `11.25.0` (`allowBuilds`) and Node.js 24, and keeps the minimum VS Code engine at `>=1.107.0`.
+
+### Features
+- feat(state): add unified state handlers across extension and webviews (8c13f93)
+- feat: implement Arduino Language Server integration for real-time IntelliSense (dd7e288)
+
+### Fixes
+- fix(intellisense): harden ALS protocol, cross-platform toolchain, and lifecycle (5dee582)
+- fix: update minimum VS Code engine requirement in package.json (a51678c)
+- fix: normalize paths for duplicate detection in document selector (3997be3)
+
+### Refactors
+- refactor(test): move test suite to top-level test directory (278c2b0)
+
+### Documentation
+- docs: update AGENTS.md project guidelines (7afa0b5)
+- docs: clarify project purpose and update tooling guidelines (d77a10a)
+
+### CI
+- ci: run CI only on Node.js 24 (42a6974)
+
+### Chores
+- chore: downgrade vscode types to version 1.107.0 (9f71cfa)
+- chore: bump vscode and node engine requirements (032f929)
+- chore: increase test timeout and use real vscode APIs (ba630dc)
+- chore(deps): bump vscode test tooling versions (fa036d5)
+- chore(ci): update Node.js setup and version (47d6b96)
+- chore(ci): use setup-node built-in pnpm cache (d88a3a3)
+- chore(ci): update actions/cache to v6 (84e13d9)
+- chore: migrate pnpm config to allowBuilds (47c1a89)
+- chore(ci): update pnpm action to v6 (ecefb08)
+- chore(ci): update pnpm version to 11.25.0 (c10bc72)
+- chore: updated package manager version (ee20a6b)
+- chore: move dependency build config to workspace (a4ba98b)
+- chore(deps): update dependencies (2027791)
+
+### Other Changes
+- Merge pull request #13 from fermeridamagni/fermeridamagni/feat-real-intellisense (56c84b2)
+- Merge branch 'main' into fermeridamagni/feat-real-intellisense (cc6bb47)
+
 ## v1.1.2 - 2026-07-21
 
 Compared to `v1.1.1`
