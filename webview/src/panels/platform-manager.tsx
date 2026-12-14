@@ -1,91 +1,188 @@
 import { Cpu } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
+import {
+	createInitialPackageManagerState,
+	packageManagerReducer,
+	type RetryablePackageAction,
+} from "../../../src/webview/package-manager-state";
+import type {
+	PlatformItemDTO,
+	PlatformWebviewRequest,
+	PlatformWebviewResponse,
+} from "../../../src/webview/protocol";
 import {
 	type PackageItem,
 	PackageManager,
 } from "../components/package-manager";
 import { vscode } from "../vscode";
 
-interface PlatformItem {
-	description: string;
-	id: string;
-	installed?: boolean;
-	installedVersion?: string;
-	latestVersion: string;
-	maintainer: string;
-	name: string;
-}
-
 export function PlatformManager() {
-	const [results, setResults] = useState<PlatformItem[]>([]);
-	const [loading, setLoading] = useState(false);
-	const [installing, setInstalling] = useState<string | null>(null);
-	const [uninstalling, setUninstalling] = useState<string | null>(null);
+	const [state, dispatch] = useReducer(
+		packageManagerReducer<PlatformItemDTO>,
+		undefined,
+		createInitialPackageManagerState<PlatformItemDTO>,
+	);
+	const requestSeqRef = useRef(0);
+	const lastQueryRef = useRef("");
 
-	useEffect(() => {
-		// Initial fetch
-		setLoading(true);
-		vscode.postMessage({ type: "PLATFORM_SEARCH", query: "" });
-
-		const handleMessage = (event: MessageEvent) => {
-			const message = event.data;
-			if (message.type === "PLATFORM_SEARCH_RESULTS") {
-				setResults(message.data);
-				setLoading(false);
-			} else if (message.type === "PLATFORM_INSTALL_COMPLETE") {
-				setInstalling(null);
-				setResults((prev) =>
-					prev.map((plat) =>
-						plat.id === message.id
-							? {
-									...plat,
-									installed: true,
-									installedVersion: plat.latestVersion,
-								}
-							: plat,
-					),
-				);
-			} else if (message.type === "PLATFORM_UNINSTALL_COMPLETE") {
-				setUninstalling(null);
-				setResults((prev) =>
-					prev.map((plat) =>
-						plat.id === message.id
-							? {
-									...plat,
-									installed: false,
-									installedVersion: undefined,
-								}
-							: plat,
-					),
-				);
-			}
-		};
-		window.addEventListener("message", handleMessage);
-		return () => window.removeEventListener("message", handleMessage);
+	const sendRequest = useCallback((request: PlatformWebviewRequest) => {
+		vscode.postMessage(request);
 	}, []);
 
-	const handleSearch = (query: string) => {
-		setLoading(true);
-		vscode.postMessage({ type: "PLATFORM_SEARCH", query });
-	};
+	const handleSearch = useCallback(
+		(query: string) => {
+			lastQueryRef.current = query;
+			const requestId = requestSeqRef.current + 1;
+			requestSeqRef.current = requestId;
+			dispatch({ requestId, type: "SEARCH_START" });
+			sendRequest({ query, requestId, type: "PLATFORM_SEARCH" });
+		},
+		[sendRequest],
+	);
 
-	const handleInstall = (id: string, _isUpdate: boolean) => {
-		setInstalling(id);
-		vscode.postMessage({
-			type: "PLATFORM_INSTALL",
-			id: id,
-		});
-	};
+	const handleInstall = useCallback(
+		(id: string, _isUpdate: boolean) => {
+			dispatch({ id, type: "INSTALL_START" });
+			sendRequest({ id, type: "PLATFORM_INSTALL" });
+		},
+		[sendRequest],
+	);
 
-	const handleUninstall = (id: string) => {
-		setUninstalling(id);
-		vscode.postMessage({
-			type: "PLATFORM_UNINSTALL",
-			id: id,
-		});
-	};
+	const handleUninstall = useCallback(
+		(id: string) => {
+			dispatch({ id, type: "UNINSTALL_START" });
+			sendRequest({ id, type: "PLATFORM_UNINSTALL" });
+		},
+		[sendRequest],
+	);
 
-	const items: PackageItem[] = results.map((plat) => ({
+	const handleRefreshIndex = useCallback(() => {
+		dispatch({ type: "INDEX_UPDATE_START" });
+		sendRequest({ type: "PLATFORM_UPDATE_INDEX" });
+	}, [sendRequest]);
+
+	useEffect(() => {
+		handleSearch("");
+
+		const handleMessage = (event: MessageEvent) => {
+			const message = event.data as PlatformWebviewResponse;
+			if (!message || typeof message.type !== "string") {
+				return;
+			}
+
+			switch (message.type) {
+				case "PLATFORM_SEARCH_RESULTS":
+					dispatch({
+						data: message.data,
+						requestId: message.requestId,
+						type: "SEARCH_RESULTS",
+					});
+					break;
+
+				case "PLATFORM_PROGRESS":
+					dispatch({
+						id: message.id,
+						message: message.message,
+						percent: message.percent,
+						type: "PROGRESS",
+					});
+					break;
+
+				case "PLATFORM_INSTALL_COMPLETE":
+					dispatch({
+						id: message.id,
+						mapInstalled: (plat) =>
+							plat.id === message.id
+								? {
+										...plat,
+										installed: true,
+										installedVersion: plat.latestVersion,
+									}
+								: plat,
+						type: "INSTALL_COMPLETE",
+					});
+					break;
+
+				case "PLATFORM_UNINSTALL_COMPLETE":
+					dispatch({
+						id: message.id,
+						mapUninstalled: (plat) =>
+							plat.id === message.id
+								? {
+										...plat,
+										installed: false,
+										installedVersion: undefined,
+									}
+								: plat,
+						type: "UNINSTALL_COMPLETE",
+					});
+					break;
+
+				case "PLATFORM_INDEX_UPDATED":
+					dispatch({ type: "INDEX_UPDATED" });
+					handleSearch(lastQueryRef.current);
+					break;
+
+				case "ERROR": {
+					let failedAction: RetryablePackageAction | null = null;
+					if (message.operation === "install" && message.targetId) {
+						failedAction = { id: message.targetId, type: "install" };
+					} else if (message.operation === "uninstall" && message.targetId) {
+						failedAction = { id: message.targetId, type: "uninstall" };
+					} else if (message.operation === "search") {
+						failedAction = { query: lastQueryRef.current, type: "search" };
+					} else if (message.operation === "update-index") {
+						failedAction = { type: "update-index" };
+					}
+
+					dispatch({
+						error: {
+							message: message.message,
+							operation: message.operation,
+							retryable: message.retryable,
+							targetId: message.targetId,
+						},
+						failedAction,
+						requestId: message.requestId,
+						type: "ERROR",
+					});
+					break;
+				}
+			}
+		};
+
+		window.addEventListener("message", handleMessage);
+		return () => window.removeEventListener("message", handleMessage);
+	}, [handleSearch]);
+
+	const handleRetry = useCallback(() => {
+		const action = state.lastFailedAction;
+		if (!action) {
+			return;
+		}
+		switch (action.type) {
+			case "install":
+				handleInstall(action.id, false);
+				break;
+			case "uninstall":
+				handleUninstall(action.id);
+				break;
+			case "search":
+				handleSearch(action.query);
+				break;
+			case "update-index":
+				handleRefreshIndex();
+				break;
+		}
+	}, [
+		handleInstall,
+		handleRefreshIndex,
+		handleSearch,
+		handleUninstall,
+		state.lastFailedAction,
+	]);
+
+	const items: PackageItem[] = state.results.map((plat) => ({
 		id: plat.id,
 		name: plat.name,
 		version: plat.latestVersion,
@@ -100,18 +197,25 @@ export function PlatformManager() {
 
 	return (
 		<PackageManager
-			title="Board Manager"
-			icon={<Cpu className="text-[#00979C]" size={24} />}
-			placeholder="Search platforms (e.g., AVR, ESP32)..."
-			results={items}
-			loading={loading}
-			installingId={installing}
-			uninstallingId={uninstalling}
+			canRetry={Boolean(state.lastFailedAction)}
 			emptyIcon={<Cpu size={48} />}
 			emptyMessage="No platforms found. Try updating your core index."
-			onSearch={handleSearch}
+			error={state.error}
+			icon={<Cpu className="text-[#00979C]" size={24} />}
+			installingId={state.installingId}
+			loading={state.loading}
+			onDismissError={() => dispatch({ type: "DISMISS_ERROR" })}
 			onInstall={handleInstall}
+			onRefreshIndex={handleRefreshIndex}
+			onRetry={handleRetry}
+			onSearch={handleSearch}
 			onUninstall={handleUninstall}
+			placeholder="Search platforms (e.g., AVR, ESP32)..."
+			progress={state.progress}
+			refreshingIndex={state.refreshingIndex}
+			results={items}
+			title="Board Manager"
+			uninstallingId={state.uninstallingId}
 		/>
 	);
 }

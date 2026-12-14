@@ -157,6 +157,144 @@ export async function ensureSketchMainFile(
   return null;
 }
 
+const SKETCH_FILE_EXTENSIONS = [".ino", ".pde"];
+
+/**
+ * Explicit inputs for resolveActiveSketchDir; when omitted, the values are
+ * read from the current VS Code state (kept injectable for unit tests).
+ */
+export interface SketchDirResolutionInputs {
+  activeFileName?: string | null;
+  currentSketchDir?: string | null;
+  openFileNames?: readonly string[];
+  workspaceFolderPaths?: readonly string[];
+}
+
+function isSketchFileName(fileName: string): boolean {
+  const lower = fileName.toLowerCase();
+  return SKETCH_FILE_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+function sameDir(a: string, b: string): boolean {
+  const normA = path.resolve(a);
+  const normB = path.resolve(b);
+  return process.platform === "win32"
+    ? normA.toLowerCase() === normB.toLowerCase()
+    : normA === normB;
+}
+
+function isPathInsideDir(filePath: string, dirPath: string): boolean {
+  const normalizedFile = path.resolve(filePath);
+  const normalizedDir = path.resolve(dirPath);
+  const rel = path.relative(
+    process.platform === "win32" ? normalizedDir.toLowerCase() : normalizedDir,
+    process.platform === "win32" ? normalizedFile.toLowerCase() : normalizedFile
+  );
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+async function hasMatchingSketchFileInDir(dirPath: string): Promise<boolean> {
+  const folderName = path.basename(dirPath);
+  for (const ext of SKETCH_FILE_EXTENSIONS) {
+    try {
+      await fs.promises.access(
+        path.join(dirPath, `${folderName}${ext}`),
+        fs.constants.F_OK
+      );
+      return true;
+    } catch {
+      // Try next sketch extension
+    }
+  }
+  return false;
+}
+
+/**
+ * Resolves the folder of the sketch the user is currently working on.
+ *
+ * IntelliSense needs the sketch *folder* — not the workspace root — because
+ * the language server compiles that folder to discover libraries. This
+ * matters in monorepos where the sketch sits in a subfolder (e.g.
+ * apps/arduino-r4-firmware).
+ *
+ * Resolution order:
+ * 1. Active editor is a `.ino`/`.pde` file → its folder
+ * 2. Active editor lives inside a sketch folder (or inside `currentSketchDir`)
+ *    → keeps IntelliSense attached when editing helper `.h`/`.cpp` files
+ * 3. `currentSketchDir` still has an open sketch file → stay on it instead of
+ *    jumping to another open sketch when focusing Output/README/Settings
+ * 4. Any open `.ino`/`.pde` document → its folder
+ * 5. Workspace folder containing a top-level sketch file (preferring one that
+ *    matches the folder name)
+ */
+export async function resolveActiveSketchDir(
+  inputs: SketchDirResolutionInputs = {}
+): Promise<string | null> {
+  const activeFileName =
+    inputs.activeFileName === undefined
+      ? (vscode.window.activeTextEditor?.document.fileName ?? null)
+      : inputs.activeFileName;
+  const currentSketchDir = inputs.currentSketchDir ?? null;
+  const openFileNames =
+    inputs.openFileNames ??
+    vscode.workspace.textDocuments?.map((doc) => doc.fileName) ??
+    [];
+  const workspaceFolderPaths =
+    inputs.workspaceFolderPaths ??
+    vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ??
+    [];
+
+  if (activeFileName) {
+    if (isSketchFileName(activeFileName)) {
+      return path.dirname(activeFileName);
+    }
+
+    const activeDir = path.dirname(activeFileName);
+    if (await hasMatchingSketchFileInDir(activeDir)) {
+      return activeDir;
+    }
+
+    if (currentSketchDir && isPathInsideDir(activeFileName, currentSketchDir)) {
+      return currentSketchDir;
+    }
+  }
+
+  if (
+    currentSketchDir &&
+    openFileNames.some(
+      (fileName) =>
+        isSketchFileName(fileName) &&
+        sameDir(path.dirname(fileName), currentSketchDir)
+    )
+  ) {
+    return currentSketchDir;
+  }
+
+  for (const fileName of openFileNames) {
+    if (isSketchFileName(fileName)) {
+      return path.dirname(fileName);
+    }
+  }
+
+  for (const folderPath of workspaceFolderPaths) {
+    try {
+      const entries = await fs.promises.readdir(folderPath);
+      const folderName = path.basename(folderPath).toLowerCase();
+      const preferred = entries.find(
+        (entry) => entry.toLowerCase() === `${folderName}.ino`
+      );
+      const sketchEntry = preferred ?? entries.find((e) => isSketchFileName(e));
+      if (sketchEntry) {
+        return folderPath;
+      }
+    } catch {
+      // Skip folders that cannot be read (removed, permissions, ...)
+    }
+  }
+
+  return null;
+}
+
 /**
  * SketchService handles sketch creation, validation, loading, and archiving.
  * Enforces the Arduino sketch specification: folder name = main .ino file name.

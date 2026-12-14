@@ -2,9 +2,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 
-export class WebviewProvider {
-  private panels: Map<string, vscode.WebviewPanel> = new Map();
-  private context: vscode.ExtensionContext;
+export class WebviewProvider implements vscode.Disposable {
+  private readonly panels: Map<string, vscode.WebviewPanel> = new Map();
+  private readonly messageDisposables: Map<string, vscode.Disposable> =
+    new Map();
+  private readonly context: vscode.ExtensionContext;
 
   constructor(context: vscode.ExtensionContext) {
     this.context = context;
@@ -37,10 +39,47 @@ export class WebviewProvider {
 
     panel.onDidDispose(() => {
       this.panels.delete(id);
+      this.messageDisposables.get(id)?.dispose();
+      this.messageDisposables.delete(id);
     });
 
     this.panels.set(id, panel);
     return panel;
+  }
+
+  /**
+   * Registers a single active message handler for a webview panel ID,
+   * disposing any previous handler first so revealing an existing panel never
+   * attaches duplicate listeners.
+   */
+  setMessageHandler<T>(
+    id: string,
+    panel: vscode.WebviewPanel,
+    handler: (message: T) => void | Promise<void>
+  ): void {
+    this.messageDisposables.get(id)?.dispose();
+    const disposable = panel.webview.onDidReceiveMessage((raw) => {
+      Promise.resolve(handler(raw as T)).catch(() => {});
+    });
+    this.messageDisposables.set(id, disposable);
+  }
+
+  /**
+   * Returns an active panel by ID if open.
+   */
+  getPanel(id: string): vscode.WebviewPanel | undefined {
+    return this.panels.get(id);
+  }
+
+  dispose(): void {
+    for (const disposable of this.messageDisposables.values()) {
+      disposable.dispose();
+    }
+    this.messageDisposables.clear();
+    for (const panel of this.panels.values()) {
+      panel.dispose();
+    }
+    this.panels.clear();
   }
 
   private async getHtmlForWebview(

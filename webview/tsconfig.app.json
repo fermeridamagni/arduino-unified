@@ -21,5 +21,9 @@
 		"erasableSyntaxOnly": true,
 		"noFallthroughCasesInSwitch": true
 	},
-	"include": ["src"]
+	"include": [
+		"src",
+		"../src/webview/protocol.ts",
+		"../src/webview/package-manager-state.ts"
+	]
 }

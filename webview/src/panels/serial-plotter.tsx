@@ -4,17 +4,58 @@ import type { AlignedData } from "uplot";
 import uPlot from "uplot";
 import UplotReact from "uplot-react";
 import "uplot/dist/uPlot.min.css";
+import type {
+	PlotterConnectionStatus,
+	SerialPlotterHostMessage,
+} from "../../../src/webview/protocol";
+import { vscode } from "../vscode";
 
 const MAX_DATA_POINTS = 500;
+
+interface ConnectionInfo {
+	baudRate?: number;
+	message?: string;
+	portAddress?: string;
+	status: PlotterConnectionStatus;
+}
+
+const STATUS_BADGE_STYLES: Record<PlotterConnectionStatus, string> = {
+	connected: "border-emerald-500/40 bg-emerald-950/50 text-emerald-300",
+	connecting: "border-amber-500/40 bg-amber-950/50 text-amber-300",
+	disconnected: "border-zinc-700 bg-zinc-900 text-zinc-400",
+	error: "border-red-500/40 bg-red-950/50 text-red-300",
+	paused: "border-amber-500/40 bg-amber-950/50 text-amber-300",
+};
+
+function formatConnectionLabel(info: ConnectionInfo): string {
+	switch (info.status) {
+		case "connected":
+			return info.portAddress
+				? `Connected • ${info.portAddress}${info.baudRate ? ` @ ${info.baudRate}` : ""}`
+				: "Connected";
+		case "connecting":
+			return info.message ?? "Connecting...";
+		case "paused":
+			return info.message ?? "Paused for upload";
+		case "error":
+			return info.message ? `Error: ${info.message}` : "Connection error";
+		default:
+			return info.message ?? "Disconnected";
+	}
+}
 
 export function SerialPlotter() {
 	const [isPaused, setIsPaused] = useState(false);
 	const [seriesNames, setSeriesNames] = useState<string[]>(["Time"]);
+	const [connection, setConnection] = useState<ConnectionInfo>({
+		status: "disconnected",
+	});
+	const [plotSize, setPlotSize] = useState({ height: 320, width: 640 });
 
 	// Data for uPlot: [ [x1, x2...], [y11, y12...], [y21, y22...], ... ]
-	// Initial state has just time array.
 	const [data, setData] = useState<number[][]>([[]]);
 
+	const containerRef = useRef<HTMLDivElement | null>(null);
 	const dataRef = useRef<number[][]>([[]]);
 	const isPausedRef = useRef(false);
 	const animationFrameRef = useRef<number | null>(null);
@@ -22,6 +63,24 @@ export function SerialPlotter() {
 	useEffect(() => {
 		isPausedRef.current = isPaused;
 	}, [isPaused]);
+
+	useEffect(() => {
+		const el = containerRef.current;
+		if (!el || typeof ResizeObserver === "undefined") {
+			return;
+		}
+		const observer = new ResizeObserver((entries) => {
+			const rect = entries[0]?.contentRect;
+			if (!rect) {
+				return;
+			}
+			const width = Math.max(240, Math.floor(rect.width - 16));
+			const height = Math.max(180, Math.floor(rect.height - 48));
+			setPlotSize({ height, width });
+		});
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
 
 	useEffect(() => {
 		return () => {
@@ -43,8 +102,6 @@ export function SerialPlotter() {
 
 	const processIncomingData = useCallback(
 		(line: string) => {
-			// Basic CSV/Space parsing:
-			// If we receive "12 34 56", we map them to lines.
 			const nums = line
 				.split(/[,\s]+/)
 				.map(Number.parseFloat)
@@ -56,7 +113,6 @@ export function SerialPlotter() {
 			const currentData = [...dataRef.current];
 			const now = Date.now() / 1000;
 
-			// Expand series dimensions if we received more values than we're tracking
 			if (nums.length + 1 > currentData.length) {
 				const needed = nums.length + 1 - currentData.length;
 				for (let i = 0; i < needed; i++) {
@@ -65,15 +121,12 @@ export function SerialPlotter() {
 				}
 			}
 
-			// Push X (Time)
 			currentData[0].push(now);
 
-			// Push Y values
 			for (let i = 0; i < nums.length; i++) {
 				currentData[i + 1].push(nums[i]);
 			}
 
-			// Trim arrays to max data points
 			if (currentData[0].length > MAX_DATA_POINTS) {
 				for (const series of currentData) {
 					series.shift();
@@ -81,7 +134,6 @@ export function SerialPlotter() {
 			}
 
 			dataRef.current = currentData;
-			// Batch state update via requestAnimationFrame for smooth 60fps rendering
 			scheduleUpdate();
 		},
 		[scheduleUpdate],
@@ -89,18 +141,28 @@ export function SerialPlotter() {
 
 	useEffect(() => {
 		const handleMessage = (event: MessageEvent) => {
-			const message = event.data;
+			const message = event.data as SerialPlotterHostMessage;
+			if (!message || typeof message.type !== "string") {
+				return;
+			}
 			if (message.type === "SERIAL_DATA") {
 				if (isPausedRef.current) {
 					return;
 				}
-
-				// Expected format: "var1: 10, var2: 20" or just "10,20"
 				processIncomingData(message.data);
+			} else if (message.type === "SERIAL_STATE") {
+				setConnection({
+					baudRate: message.baudRate,
+					message: message.message,
+					portAddress: message.portAddress,
+					status: message.status,
+				});
 			}
 		};
 
 		window.addEventListener("message", handleMessage);
+		// Request initial connection status snapshot from extension host
+		vscode.postMessage({ type: "SERIAL_PLOTTER_READY" });
 		return () => window.removeEventListener("message", handleMessage);
 	}, [processIncomingData]);
 
@@ -116,14 +178,33 @@ export function SerialPlotter() {
 		setData(emptyData);
 	};
 
-	// uPlot Options
+	const handleExport = () => {
+		const current = dataRef.current;
+		const rowCount = current[0]?.length ?? 0;
+		if (rowCount === 0) {
+			return;
+		}
+		const header = seriesNames.join(",");
+		const rows: string[] = [header];
+		for (let i = 0; i < rowCount; i++) {
+			const values = current.map((col, idx) => {
+				const v = col[i];
+				if (v === undefined) {
+					return "";
+				}
+				return idx === 0 ? new Date(v * 1000).toISOString() : String(v);
+			});
+			rows.push(values.join(","));
+		}
+		vscode.postMessage({ csv: rows.join("\n"), type: "SERIAL_EXPORT_CSV" });
+	};
+
 	const options: uPlot.Options = {
-		width: window.innerWidth - 32, // Accommodate padding
-		height: window.innerHeight - 150,
+		width: plotSize.width,
+		height: plotSize.height,
 		title: "",
 		tzDate: (ts) => uPlot.tzDate(new Date(ts * 1e3), "UTC"),
 		series: seriesNames.map((name, i) => {
-			// Generate some standard dark mode readable colors for series
 			const colors = ["#00979C", "#FF5722", "#4CAF50", "#E040FB", "#FFEB3B"];
 			if (i === 0) {
 				return {
@@ -154,16 +235,23 @@ export function SerialPlotter() {
 		},
 	};
 
-	// Handle window resize dynamically later if needed, but uplot-react handles standard rerenders.
-
 	return (
 		<div className="flex h-full flex-col bg-black">
 			{/* Header & Controls */}
-			<div className="mb-4 flex items-center justify-between">
-				<h1 className="flex items-center gap-2 font-bold text-arduino-text text-xl">
-					<Activity className="text-[#00979C]" size={24} />
-					Serial Plotter
-				</h1>
+			<div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+				<div className="flex flex-wrap items-center gap-3">
+					<h1 className="flex items-center gap-2 font-bold text-arduino-text text-xl">
+						<Activity className="text-[#00979C]" size={24} />
+						Serial Plotter
+					</h1>
+					<span
+						role="status"
+						aria-live="polite"
+						className={`rounded-full border px-2.5 py-0.5 font-mono text-xs ${STATUS_BADGE_STYLES[connection.status]}`}
+					>
+						{formatConnectionLabel(connection)}
+					</span>
+				</div>
 
 				<div className="flex items-center gap-2">
 					<button
@@ -180,7 +268,12 @@ export function SerialPlotter() {
 						Clear
 					</button>
 
-					<button className="oled-btn" type="button">
+					<button
+						className="oled-btn disabled:cursor-not-allowed disabled:opacity-50"
+						disabled={data[0].length === 0}
+						onClick={handleExport}
+						type="button"
+					>
 						<Download size={16} />
 						Export
 					</button>
@@ -188,7 +281,10 @@ export function SerialPlotter() {
 			</div>
 
 			{/* Plot Area */}
-			<div className="oled-card relative flex flex-1 items-center justify-center overflow-hidden p-2">
+			<div
+				ref={containerRef}
+				className="oled-card relative flex flex-1 items-center justify-center overflow-hidden p-2"
+			>
 				<style>
 					{`
             .u-legend { color: #e0e0e0; }
@@ -200,7 +296,7 @@ export function SerialPlotter() {
 					<UplotReact
 						data={data as unknown as AlignedData}
 						options={options}
-						target={document.createElement("div")} // Let wrapper create element
+						target={document.createElement("div")}
 					/>
 				) : (
 					<div className="flex flex-col items-center text-[#555555]">

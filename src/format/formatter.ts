@@ -22,29 +22,82 @@ const DEFAULT_CLANG_FORMAT_STYLE = JSON.stringify({
 });
 
 /**
+ * Document selector for fallback clang-format formatting of Arduino sketches.
+ */
+const FORMATTER_SELECTOR: vscode.DocumentSelector = [
+  { scheme: "file", pattern: "**/*.ino" },
+  { scheme: "file", pattern: "**/*.pde" },
+];
+
+/**
  * ArduinoFormatter provides clang-format based code formatting
- * for .ino, .cpp, .h, and related Arduino files.
+ * for .ino and .pde files when Arduino Language Server is not running.
+ *
+ * When ALS is active, this provider unregisters itself so VS Code delegates
+ * formatting directly to ALS's `DocumentFormattingProvider` without hitting a
+ * multi-provider conflict where returning `[]` would suppress formatting.
  */
 export class ArduinoFormatter
   implements vscode.DocumentFormattingEditProvider, vscode.Disposable
 {
   private readonly outputChannel: vscode.OutputChannel;
   private readonly settings: ArduinoSettings;
+  private readonly storagePath?: string;
+  private readonly isLanguageServerRunning?: () => boolean;
+  private providerRegistration: vscode.Disposable | null = null;
   private readonly disposables: vscode.Disposable[] = [];
 
-  constructor(outputChannel: vscode.OutputChannel, settings: ArduinoSettings) {
+  constructor(
+    outputChannel: vscode.OutputChannel,
+    settings: ArduinoSettings,
+    storagePath?: string,
+    isLanguageServerRunning?: () => boolean,
+    onDidChangeLanguageServerRunning?: vscode.Event<boolean>
+  ) {
     this.outputChannel = outputChannel;
     this.settings = settings;
+    this.storagePath = storagePath;
+    this.isLanguageServerRunning = isLanguageServerRunning;
 
-    // Register as a formatting provider for Arduino-related file types
-    const selector: vscode.DocumentSelector = [
-      { scheme: "file", pattern: "**/*.ino" },
-      { scheme: "file", pattern: "**/*.pde" },
-    ];
+    // Register fallback formatter only while ALS is not active.
+    this.syncProviderRegistration(Boolean(isLanguageServerRunning?.()));
 
-    this.disposables.push(
-      vscode.languages.registerDocumentFormattingEditProvider(selector, this)
-    );
+    if (onDidChangeLanguageServerRunning) {
+      this.disposables.push(
+        onDidChangeLanguageServerRunning((running) => {
+          this.syncProviderRegistration(running);
+        })
+      );
+    }
+  }
+
+  /**
+   * Returns true if the fallback formatting provider is currently registered.
+   */
+  isFallbackRegistered(): boolean {
+    return this.providerRegistration !== null;
+  }
+
+  /**
+   * Dynamically registers or unregisters the fallback formatting provider so
+   * it never competes with ALS when the language server is active.
+   */
+  private syncProviderRegistration(languageServerRunning: boolean): void {
+    if (languageServerRunning) {
+      if (this.providerRegistration) {
+        this.providerRegistration.dispose();
+        this.providerRegistration = null;
+      }
+      return;
+    }
+
+    if (!this.providerRegistration) {
+      this.providerRegistration =
+        vscode.languages.registerDocumentFormattingEditProvider(
+          FORMATTER_SELECTOR,
+          this
+        );
+    }
   }
 
   /**
@@ -54,6 +107,13 @@ export class ArduinoFormatter
     document: vscode.TextDocument,
     options: vscode.FormattingOptions
   ): Promise<vscode.TextEdit[]> {
+    if (this.isLanguageServerRunning?.()) {
+      this.outputChannel.appendLine(
+        "[Formatter] Arduino Language Server is running; formatting handled by language server."
+      );
+      return [];
+    }
+
     const clangFormatPath = await this.findClangFormat();
 
     if (!clangFormatPath) {
@@ -127,13 +187,23 @@ export class ArduinoFormatter
 
   /**
    * Finds the clang-format binary.
-   * Checks: settings path → system PATH → common locations
+   * Checks: settings path → storage bin → system PATH → common locations
    */
   private async findClangFormat(): Promise<string | null> {
     // Check user setting
     const settingsPath = this.settings.formatterPath;
     if (settingsPath && (await this.fileExists(settingsPath))) {
       return settingsPath;
+    }
+
+    // Check managed storage bin (e.g. extracted from clangd release)
+    if (this.storagePath) {
+      const binName =
+        process.platform === "win32" ? "clang-format.exe" : "clang-format";
+      const managedPath = path.join(this.storagePath, "bin", binName);
+      if (await this.fileExists(managedPath)) {
+        return managedPath;
+      }
     }
 
     // Check system PATH using platform-appropriate lookup tool
@@ -192,6 +262,10 @@ export class ArduinoFormatter
    * Disposes resources.
    */
   dispose(): void {
+    if (this.providerRegistration) {
+      this.providerRegistration.dispose();
+      this.providerRegistration = null;
+    }
     for (const d of this.disposables) {
       d.dispose();
     }

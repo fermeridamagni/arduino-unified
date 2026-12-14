@@ -1,9 +1,9 @@
 import * as assert from "node:assert/strict";
-import { BoardConfigStore } from "../boards/config-store";
-import { BoardDiscoveryService } from "../boards/discovery";
-import { BoardSelector } from "../boards/selector";
-import { ArduinoGrpcClient } from "../cli/grpc-client";
-import { ArduinoDebugProvider } from "../debug/debug-provider";
+import { BoardConfigStore } from "../src/boards/config-store";
+import { BoardDiscoveryService } from "../src/boards/discovery";
+import { BoardSelector } from "../src/boards/selector";
+import { ArduinoGrpcClient } from "../src/cli/grpc-client";
+import { ArduinoDebugProvider } from "../src/debug/debug-provider";
 import {
   MockMemento,
   MockOutputChannel,

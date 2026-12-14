@@ -3,10 +3,15 @@ import type { BoardConfigStore } from "../boards/config-store";
 import type { BoardSelector } from "../boards/selector";
 import type { ArduinoGrpcClient } from "../cli/grpc-client";
 import type { ArduinoSettings } from "../config/settings";
+import type { ArduinoLanguageServer } from "../language/server";
 import {
   ensureSketchMainFile,
   validateBoardAndPortSelection,
 } from "../sketches/sketch-service";
+import {
+  type ExtensionStateStore,
+  formatFriendlyError,
+} from "../state/extension-state";
 
 /**
  * Parsed compile error with file location.
@@ -30,6 +35,7 @@ export interface CompileResult {
     size: number;
     maxSize: number;
   }>;
+  missingPlatformId?: string;
   success: boolean;
   usedLibraries?: Array<{ name: string; version: string }>;
 }
@@ -44,7 +50,9 @@ export function registerCompileCommands(
   configStore: BoardConfigStore,
   settings: ArduinoSettings,
   outputChannel: vscode.OutputChannel,
-  diagnosticCollection: vscode.DiagnosticCollection
+  diagnosticCollection: vscode.DiagnosticCollection,
+  languageServer?: ArduinoLanguageServer,
+  stateStore?: ExtensionStateStore
 ): void {
   // Arduino: Compile Sketch
   context.subscriptions.push(
@@ -55,7 +63,10 @@ export function registerCompileCommands(
         configStore,
         settings,
         outputChannel,
-        diagnosticCollection
+        diagnosticCollection,
+        languageServer,
+        undefined,
+        stateStore
       )
     )
   );
@@ -70,7 +81,9 @@ export function registerCompileCommands(
         settings,
         outputChannel,
         diagnosticCollection,
-        { exportBinary: true }
+        languageServer,
+        { exportBinary: true },
+        stateStore
       )
     )
   );
@@ -86,8 +99,19 @@ async function compileSketch(
   settings: ArduinoSettings,
   outputChannel: vscode.OutputChannel,
   diagnosticCollection: vscode.DiagnosticCollection,
-  options?: { exportBinary?: boolean }
+  languageServer?: ArduinoLanguageServer,
+  options?: { exportBinary?: boolean },
+  stateStore?: ExtensionStateStore
 ): Promise<CompileResult | null> {
+  if (stateStore) {
+    try {
+      await stateStore.waitUntilCliReady();
+    } catch (error) {
+      const friendly = formatFriendlyError(error);
+      await vscode.window.showErrorMessage(friendly.message);
+      return null;
+    }
+  }
   const selection = selector.getSelection();
 
   if (
@@ -180,9 +204,16 @@ async function compileSketch(
 
         progress.report({ message: "Done!" });
 
+        // Tell ALS the full build finished so it refreshes library discovery
+        // from the build output (same flow as Arduino IDE's Verify).
+        const buildPath = compileResult.buildPath as string | undefined;
+        if (buildPath) {
+          languageServer?.notifyBuildCompleted(buildPath);
+        }
+
         return {
           success: true,
-          buildPath: compileResult.buildPath as string | undefined,
+          buildPath,
           usedLibraries: compileResult.usedLibraries as
             | Array<{ name: string; version: string }>
             | undefined,
@@ -193,6 +224,7 @@ async function compileSketch(
         const parsedErrors = parseCompileErrors(stderrBuffer);
         errors.push(...parsedErrors);
 
+        const friendly = formatFriendlyError(error);
         const message = error instanceof Error ? error.message : String(error);
         outputChannel.appendLine("");
         outputChannel.appendLine(`❌ Compilation failed: ${message}`);
@@ -200,6 +232,7 @@ async function compileSketch(
         return {
           success: false,
           errors,
+          missingPlatformId: friendly.missingPlatformId,
         };
       }
     }
@@ -210,6 +243,17 @@ async function compileSketch(
 
   if (result.success) {
     await vscode.window.showInformationMessage("Compilation successful!");
+  } else if (result.missingPlatformId) {
+    const action = await vscode.window.showErrorMessage(
+      `Platform '${result.missingPlatformId}' is not installed. Install it to compile for this board.`,
+      "Install Platform",
+      "Show Output"
+    );
+    if (action === "Install Platform") {
+      await vscode.commands.executeCommand("arduinoUnified.installPlatform");
+    } else if (action === "Show Output") {
+      outputChannel.show();
+    }
   } else {
     const action = await vscode.window.showErrorMessage(
       "Compilation failed. See output for details.",

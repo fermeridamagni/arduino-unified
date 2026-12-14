@@ -1,6 +1,16 @@
-import type * as vscode from "vscode";
+import * as vscode from "vscode";
 import type { BoardDiscoveryService } from "../boards/discovery";
 import type { ArduinoGrpcClient } from "../cli/grpc-client";
+import {
+  type ExtensionStateStore,
+  formatFriendlyError,
+} from "../state/extension-state";
+import type {
+  PlatformItemDTO,
+  PlatformWebviewRequest,
+  PlatformWebviewResponse,
+  WebviewOperation,
+} from "../webview/protocol";
 import type { WebviewProvider } from "../webview/webview-provider";
 
 /**
@@ -18,78 +28,203 @@ export interface PlatformInfo {
   website: string;
 }
 
+const PLATFORM_PANEL_ID = "arduinoUnified.platformManager";
+
 /**
  * PlatformManager provides platform (board package) search, install,
  * and uninstall via the Arduino CLI gRPC service.
  */
-export class PlatformManager {
+export class PlatformManager implements vscode.Disposable {
   private readonly outputChannel: vscode.OutputChannel;
   private readonly client: ArduinoGrpcClient;
   private readonly discovery: BoardDiscoveryService;
   private readonly webviewProvider: WebviewProvider;
+  private readonly stateStore?: ExtensionStateStore;
+
+  private readonly _onDidChangePlatforms = new vscode.EventEmitter<void>();
+  /** Fired after a board platform install/uninstall so IntelliSense can retry/refresh. */
+  readonly onDidChangePlatforms: vscode.Event<void> =
+    this._onDidChangePlatforms.event;
 
   constructor(
     outputChannel: vscode.OutputChannel,
     client: ArduinoGrpcClient,
     discovery: BoardDiscoveryService,
-    webviewProvider: WebviewProvider
+    webviewProvider: WebviewProvider,
+    stateStore?: ExtensionStateStore
   ) {
     this.outputChannel = outputChannel;
     this.client = client;
     this.discovery = discovery;
     this.webviewProvider = webviewProvider;
+    this.stateStore = stateStore;
+  }
+
+  /**
+   * Disposes the platform change event emitter.
+   */
+  dispose(): void {
+    this._onDidChangePlatforms.dispose();
   }
 
   async openWebview() {
     const panel = await this.webviewProvider.openWebview(
-      "arduinoUnified.platformManager",
+      PLATFORM_PANEL_ID,
       "Arduino: Board Manager",
       "platforms"
     );
 
-    panel.webview.onDidReceiveMessage(async (message) => {
-      try {
-        switch (message.type) {
-          case "PLATFORM_SEARCH": {
-            const results = await this.search(message.query || undefined);
-            panel.webview.postMessage({
-              type: "PLATFORM_SEARCH_RESULTS",
-              data: results,
-            });
-            break;
+    const post = (response: PlatformWebviewResponse): void => {
+      panel.webview.postMessage(response);
+    };
+
+    this.webviewProvider.setMessageHandler<PlatformWebviewRequest>(
+      PLATFORM_PANEL_ID,
+      panel,
+      async (message) => {
+        let operation: WebviewOperation = "search";
+        let targetId: string | undefined;
+        let requestId: number | undefined;
+
+        try {
+          if (this.stateStore) {
+            await this.stateStore.waitUntilCliReady();
           }
-          case "PLATFORM_INSTALL": {
-            await this.install(message.id);
-            panel.webview.postMessage({
-              type: "PLATFORM_INSTALL_COMPLETE",
-              id: message.id,
-            });
-            break;
+
+          switch (message.type) {
+            case "PLATFORM_SEARCH": {
+              operation = "search";
+              requestId = message.requestId;
+              const results = await this.search(message.query || undefined);
+              post({
+                type: "PLATFORM_SEARCH_RESULTS",
+                data: results.map((p) => this.toWebviewFormat(p)),
+                requestId,
+              });
+              break;
+            }
+            case "PLATFORM_INSTALL": {
+              operation = "install";
+              targetId = message.id;
+              const runInstall = async () => {
+                await this.install(message.id, undefined, (msg, percent) => {
+                  post({
+                    type: "PLATFORM_PROGRESS",
+                    id: message.id,
+                    message: msg,
+                    percent,
+                  });
+                });
+              };
+              if (this.stateStore) {
+                await this.stateStore.runExclusiveOperation(
+                  "installing-platform",
+                  message.id,
+                  runInstall
+                );
+              } else {
+                await runInstall();
+              }
+              post({
+                type: "PLATFORM_INSTALL_COMPLETE",
+                id: message.id,
+              });
+              break;
+            }
+            case "PLATFORM_UNINSTALL": {
+              operation = "uninstall";
+              targetId = message.id;
+              const runUninstall = async () => {
+                await this.uninstall(message.id, (msg) => {
+                  post({
+                    type: "PLATFORM_PROGRESS",
+                    id: message.id,
+                    message: msg,
+                  });
+                });
+              };
+              if (this.stateStore) {
+                await this.stateStore.runExclusiveOperation(
+                  "uninstalling-platform",
+                  message.id,
+                  runUninstall
+                );
+              } else {
+                await runUninstall();
+              }
+              post({
+                type: "PLATFORM_UNINSTALL_COMPLETE",
+                id: message.id,
+              });
+              break;
+            }
+            case "PLATFORM_UPDATE_INDEX": {
+              operation = "update-index";
+              const runUpdate = async () => {
+                await this.client.updateIndex();
+                await this.client.initInstance();
+              };
+              if (this.stateStore) {
+                await this.stateStore.runExclusiveOperation(
+                  "updating-index",
+                  "platforms",
+                  runUpdate
+                );
+              } else {
+                await runUpdate();
+              }
+              post({ type: "PLATFORM_INDEX_UPDATED" });
+              break;
+            }
+            default:
+              break;
           }
-          case "PLATFORM_UNINSTALL": {
-            await this.uninstall(message.id);
-            panel.webview.postMessage({
-              type: "PLATFORM_UNINSTALL_COMPLETE",
-              id: message.id,
-            });
-            break;
-          }
-          default:
-            break;
+        } catch (e) {
+          const friendly = formatFriendlyError(e);
+          this.outputChannel.appendLine(
+            `[Webview] Error handling ${message.type}: ${friendly.message}`
+          );
+          post({
+            type: "ERROR",
+            operation,
+            targetId,
+            requestId,
+            message: friendly.message,
+            retryable: friendly.retryable,
+          });
         }
-      } catch (e) {
-        const errorMsg = e instanceof Error ? e.message : String(e);
-        this.outputChannel.appendLine(
-          `[Webview] Error handling ${message.type}: ${errorMsg}`
-        );
-        panel.webview.postMessage({
-          type: "ERROR",
-          message: errorMsg,
-        });
       }
-    });
+    );
 
     return panel;
+  }
+
+  /**
+   * Formats PlatformInfo for the Board Manager webview, populating a readable
+   * board summary in `description`.
+   */
+  private toWebviewFormat(platform: PlatformInfo): PlatformItemDTO {
+    const boardNames = platform.boards
+      .map((b) => b.name)
+      .filter((n) => n.trim().length > 0);
+    const preview = boardNames.slice(0, 5).join(", ");
+    const overflow =
+      boardNames.length > 5 ? ` (+${boardNames.length - 5} more)` : "";
+    const description =
+      boardNames.length > 0
+        ? `Boards: ${preview}${overflow}`
+        : `Board platform package (${platform.id})`;
+
+    return {
+      id: platform.id,
+      name: platform.name,
+      maintainer: platform.maintainer,
+      description,
+      installed: platform.installed,
+      installedVersion: platform.installedVersion || undefined,
+      latestVersion: platform.latestVersion,
+      boards: platform.boards,
+    };
   }
 
   /**
@@ -135,14 +270,35 @@ export class PlatformManager {
         version,
         (data) => {
           const progress = data as {
-            progress?: { completed: number; totalSize: number };
-            taskProgress?: { name: string; percent: number };
+            progress?: {
+              completed?: boolean;
+              downloaded?: number | string;
+              file?: string;
+              totalSize?: number | string;
+            };
+            taskProgress?: {
+              message?: string;
+              name?: string;
+              percent?: number;
+            };
           };
           if (progress.taskProgress) {
-            onProgress?.(
-              progress.taskProgress.name,
-              progress.taskProgress.percent
-            );
+            const label =
+              progress.taskProgress.message ||
+              progress.taskProgress.name ||
+              "Installing...";
+            onProgress?.(label, progress.taskProgress.percent);
+          } else if (progress.progress) {
+            const downloaded = Number(progress.progress.downloaded ?? 0);
+            const total = Number(progress.progress.totalSize ?? 0);
+            const percent =
+              total > 0
+                ? Math.min(100, Math.round((downloaded / total) * 100))
+                : undefined;
+            const file = progress.progress.file
+              ? `Downloading ${progress.progress.file}...`
+              : "Downloading platform files...";
+            onProgress?.(file, percent);
           }
         }
       );
@@ -150,6 +306,7 @@ export class PlatformManager {
       this.outputChannel.appendLine(
         `[Platform] Installed ${platformId} successfully`
       );
+      this._onDidChangePlatforms.fire();
     } finally {
       this.discovery.resume(this.client);
     }
@@ -178,6 +335,7 @@ export class PlatformManager {
       this.outputChannel.appendLine(
         `[Platform] Uninstalled ${platformId} successfully`
       );
+      this._onDidChangePlatforms.fire();
     } finally {
       this.discovery.resume(this.client);
     }

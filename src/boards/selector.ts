@@ -15,6 +15,14 @@ export interface BoardSelection {
   portAddress: string;
 }
 
+const SELECTION_STORAGE_KEY = "arduinoUnified.lastBoardSelection";
+
+interface PersistedBoardSelection {
+  boardName?: string;
+  fqbn?: string;
+  portAddress?: string;
+}
+
 /**
  * BoardSelector manages the status bar board/port selector.
  * Shows the current board and port, and provides a quick pick UI for selection.
@@ -23,18 +31,30 @@ export class BoardSelector implements vscode.Disposable {
   private readonly statusBarItem: vscode.StatusBarItem;
   private readonly outputChannel: vscode.OutputChannel;
   private readonly discovery: BoardDiscoveryService;
+  private readonly workspaceState?: vscode.Memento;
   private readonly disposables: vscode.Disposable[] = [];
 
   private selectedBoard: DetectedBoard | null = null;
   private selectedPort: DetectedPort | null = null;
   private customFqbn = "";
 
+  private readonly _onDidChangeSelection =
+    new vscode.EventEmitter<BoardSelection>();
+  readonly onDidChangeSelection: vscode.Event<BoardSelection> =
+    this._onDidChangeSelection.event;
+
   constructor(
     outputChannel: vscode.OutputChannel,
-    discovery: BoardDiscoveryService
+    discovery: BoardDiscoveryService,
+    workspaceState?: vscode.Memento
   ) {
     this.outputChannel = outputChannel;
     this.discovery = discovery;
+    this.workspaceState = workspaceState;
+
+    // Restore last workspace board selection so IntelliSense can start
+    // without requiring the user to re-pick the board on every reload.
+    this.restoreSelection();
 
     // Create status bar item (high priority, aligned left)
     this.statusBarItem = vscode.window.createStatusBarItem(
@@ -46,8 +66,9 @@ export class BoardSelector implements vscode.Disposable {
     this.updateStatusBar();
     this.statusBarItem.show();
 
-    // Listen for board changes
+    // Listen for board connect/disconnect changes to reflect live port state
     this.discovery.on("change", () => {
+      this.reconcileDetectedPort();
       this.updateStatusBar();
     });
 
@@ -91,7 +112,9 @@ export class BoardSelector implements vscode.Disposable {
    */
   selectBoard(board: DetectedBoard): void {
     this.selectedBoard = board;
+    this.persistSelection();
     this.updateStatusBar();
+    this._onDidChangeSelection.fire(this.getSelection());
   }
 
   /**
@@ -103,7 +126,9 @@ export class BoardSelector implements vscode.Disposable {
     if (port.boards.length > 0 && !this.selectedBoard) {
       this.selectedBoard = port.boards[0];
     }
+    this.persistSelection();
     this.updateStatusBar();
+    this._onDidChangeSelection.fire(this.getSelection());
   }
 
   /**
@@ -188,10 +213,12 @@ export class BoardSelector implements vscode.Disposable {
       this.selectedPort = selected.port;
     }
 
+    this.persistSelection();
     this.updateStatusBar();
     this.outputChannel.appendLine(
       `[Board] Selected: ${this.selectedBoard?.name ?? "none"} @ ${this.selectedPort?.address ?? "none"}`
     );
+    this._onDidChangeSelection.fire(this.getSelection());
   }
 
   /**
@@ -227,32 +254,122 @@ export class BoardSelector implements vscode.Disposable {
 
     if (selected?.port) {
       this.selectedPort = selected.port;
+      this.persistSelection();
       this.updateStatusBar();
+      this._onDidChangeSelection.fire(this.getSelection());
     }
   }
 
   /**
-   * Updates the status bar item text.
+   * Returns true if a port is selected and currently present in board discovery.
+   */
+  isSelectedPortConnected(): boolean {
+    if (!this.selectedPort?.address) {
+      return false;
+    }
+    return Boolean(this.discovery.findPortByAddress(this.selectedPort.address));
+  }
+
+  /**
+   * Restores previously saved board/port selection from workspaceState.
+   */
+  private restoreSelection(): void {
+    const saved = this.workspaceState?.get<PersistedBoardSelection>(
+      SELECTION_STORAGE_KEY
+    );
+    if (!saved?.fqbn) {
+      return;
+    }
+    this.customFqbn = saved.fqbn;
+    this.selectedBoard = {
+      name: saved.boardName || saved.fqbn.split(":").pop() || saved.fqbn,
+      fqbn: saved.fqbn,
+    };
+    if (saved.portAddress) {
+      this.selectedPort = {
+        address: saved.portAddress,
+        boards: [this.selectedBoard],
+        hardwareId: "",
+        properties: {},
+        protocol: "serial",
+        protocolLabel: "Serial Port",
+      };
+    }
+  }
+
+  /**
+   * Persists the current selection to workspaceState (best-effort).
+   */
+  private persistSelection(): void {
+    if (!this.workspaceState) {
+      return;
+    }
+    const selection = this.getSelection();
+    const payload: PersistedBoardSelection = {
+      fqbn: selection.fqbn || undefined,
+      boardName: selection.board?.name,
+      portAddress: selection.portAddress || undefined,
+    };
+    Promise.resolve(
+      this.workspaceState.update(SELECTION_STORAGE_KEY, payload)
+    ).catch(() => {});
+  }
+
+  /**
+   * Refreshes cached port metadata when a previously selected port reconnects.
+   */
+  private reconcileDetectedPort(): void {
+    if (!this.selectedPort?.address) {
+      return;
+    }
+    const livePort = this.discovery.findPortByAddress(
+      this.selectedPort.address
+    );
+    if (livePort) {
+      this.selectedPort = livePort;
+    }
+  }
+
+  /**
+   * Updates the status bar item text, flagging disconnected ports clearly.
    */
   private updateStatusBar(): void {
     const boardName = this.selectedBoard?.name ?? "No Board";
     const portAddress = this.selectedPort?.address ?? "No Port";
+    const hasSelectedPort = Boolean(this.selectedPort?.address);
+    const portDisconnected =
+      hasSelectedPort &&
+      this.discovery.getDetectedPorts().length >= 0 &&
+      !this.discovery.findPortByAddress(portAddress);
 
-    this.statusBarItem.text = `$(circuit-board) ${boardName} @ ${portAddress}`;
-
-    if (this.selectedBoard) {
-      this.statusBarItem.backgroundColor = undefined;
-    } else {
+    if (!this.selectedBoard) {
+      this.statusBarItem.text = `$(circuit-board) ${boardName} @ ${portAddress}`;
+      this.statusBarItem.tooltip = "Select Arduino Board & Port";
       this.statusBarItem.backgroundColor = new vscode.ThemeColor(
         "statusBarItem.warningBackground"
       );
+      return;
     }
+
+    if (portDisconnected) {
+      this.statusBarItem.text = `$(warning) ${boardName} @ ${portAddress} (disconnected)`;
+      this.statusBarItem.tooltip = `Port ${portAddress} is currently disconnected. Reconnect the board or click to select another port.`;
+      this.statusBarItem.backgroundColor = new vscode.ThemeColor(
+        "statusBarItem.warningBackground"
+      );
+      return;
+    }
+
+    this.statusBarItem.text = `$(circuit-board) ${boardName} @ ${portAddress}`;
+    this.statusBarItem.tooltip = `Board: ${this.selectedBoard.fqbn}${hasSelectedPort ? `\nPort: ${portAddress}` : ""}`;
+    this.statusBarItem.backgroundColor = undefined;
   }
 
   /**
    * Disposes all resources.
    */
   dispose(): void {
+    this._onDidChangeSelection.dispose();
     this.statusBarItem.dispose();
     for (const d of this.disposables) {
       d.dispose();

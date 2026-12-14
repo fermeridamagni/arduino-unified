@@ -2,8 +2,8 @@ import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ArduinoCliConfig } from "../config/cli-config";
-import { ArduinoSettings } from "../config/settings";
+import { ArduinoCliConfig } from "../src/config/cli-config";
+import { ArduinoSettings } from "../src/config/settings";
 import { MockOutputChannel } from "./mocks/vscode.mock";
 
 class TestArduinoCliConfig extends ArduinoCliConfig {

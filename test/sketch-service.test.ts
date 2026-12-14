@@ -3,14 +3,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { ArduinoGrpcClient } from "../cli/grpc-client";
-import { ArduinoSettings } from "../config/settings";
+import { ArduinoGrpcClient } from "../src/cli/grpc-client";
+import { ArduinoSettings } from "../src/config/settings";
 import {
   ensureSketchMainFile,
+  resolveActiveSketchDir,
   SketchService,
   validateAndResolveSketch,
   validateBoardAndPortSelection,
-} from "../sketches/sketch-service";
+} from "../src/sketches/sketch-service";
 import { MockOutputChannel } from "./mocks/vscode.mock";
 
 suite("SketchService & Validation Unit Tests", () => {
@@ -293,6 +294,67 @@ suite("SketchService & Validation Unit Tests", () => {
         "/custom/path/1",
         "/custom/path/2",
       ]);
+    });
+  });
+
+  suite("resolveActiveSketchDir Multi-Sketch Focus", () => {
+    test("stays on SketchB when editing SketchB/helper.h while SketchA.ino is also open", async () => {
+      const sketchA = path.join(tmpDir, "SketchA");
+      const sketchB = path.join(tmpDir, "SketchB");
+      await fs.promises.mkdir(sketchA, { recursive: true });
+      await fs.promises.mkdir(sketchB, { recursive: true });
+      const sketchAIno = path.join(sketchA, "SketchA.ino");
+      const sketchBIno = path.join(sketchB, "SketchB.ino");
+      const sketchBHeader = path.join(sketchB, "helper.h");
+      await fs.promises.writeFile(sketchAIno, "void setup() {}", "utf8");
+      await fs.promises.writeFile(sketchBIno, "void setup() {}", "utf8");
+      await fs.promises.writeFile(sketchBHeader, "#pragma once", "utf8");
+
+      const resolved = await resolveActiveSketchDir({
+        activeFileName: sketchBHeader,
+        currentSketchDir: sketchB,
+        openFileNames: [sketchAIno, sketchBIno, sketchBHeader],
+        workspaceFolderPaths: [tmpDir],
+      });
+
+      assert.strictEqual(resolved, sketchB);
+    });
+
+    test("keeps currentSketchDir when focusing a non-sketch file while current sketch stays open", async () => {
+      const sketchA = path.join(tmpDir, "SketchA");
+      const sketchB = path.join(tmpDir, "SketchB");
+      const readme = path.join(tmpDir, "README.md");
+      await fs.promises.mkdir(sketchA, { recursive: true });
+      await fs.promises.mkdir(sketchB, { recursive: true });
+      const sketchAIno = path.join(sketchA, "SketchA.ino");
+      const sketchBIno = path.join(sketchB, "SketchB.ino");
+      await fs.promises.writeFile(sketchAIno, "void setup() {}", "utf8");
+      await fs.promises.writeFile(sketchBIno, "void setup() {}", "utf8");
+      await fs.promises.writeFile(readme, "# readme", "utf8");
+
+      const resolved = await resolveActiveSketchDir({
+        activeFileName: readme,
+        currentSketchDir: sketchB,
+        openFileNames: [sketchAIno, sketchBIno, readme],
+        workspaceFolderPaths: [tmpDir],
+      });
+
+      assert.strictEqual(resolved, sketchB);
+    });
+
+    test("falls back to remaining open sketch after currentSketchDir is closed", async () => {
+      const sketchA = path.join(tmpDir, "SketchA");
+      const sketchB = path.join(tmpDir, "SketchB");
+      const sketchAIno = path.join(sketchA, "SketchA.ino");
+
+      const resolved = await resolveActiveSketchDir({
+        activeFileName: null,
+        currentSketchDir: sketchB,
+        openFileNames: [sketchAIno],
+        workspaceFolderPaths: [tmpDir],
+      });
+
+      assert.strictEqual(resolved, sketchA);
     });
   });
 });

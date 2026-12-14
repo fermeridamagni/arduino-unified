@@ -1,6 +1,6 @@
 import * as assert from "node:assert/strict";
-import { BoardDiscoveryService } from "../boards/discovery";
-import { ArduinoGrpcClient } from "../cli/grpc-client";
+import { BoardDiscoveryService } from "../src/boards/discovery";
+import { ArduinoGrpcClient } from "../src/cli/grpc-client";
 import { MockOutputChannel } from "./mocks/vscode.mock";
 
 suite("BoardDiscoveryService Unit Tests", () => {
@@ -120,6 +120,37 @@ suite("BoardDiscoveryService Unit Tests", () => {
       assert.strictEqual(cancelCalls, 1);
 
       discovery.resume(client);
+      assert.strictEqual(watchCalls, 2);
+    });
+
+    test("overlapping pause calls are reference-counted so watch resumes only after final resume", () => {
+      let watchCalls = 0;
+      let cancelCalls = 0;
+
+      (client as unknown as { boardListWatch: unknown }).boardListWatch =
+        () => {
+          watchCalls++;
+          return () => {
+            cancelCalls++;
+          };
+        };
+
+      discovery.startWatching(client);
+      assert.strictEqual(watchCalls, 1);
+
+      discovery.pause();
+      discovery.pause();
+      assert.strictEqual(cancelCalls, 1);
+      assert.strictEqual(discovery.isPaused(), true);
+
+      // First resume must NOT restart watching while second scope is still paused
+      discovery.resume(client);
+      assert.strictEqual(discovery.isPaused(), true);
+      assert.strictEqual(watchCalls, 1);
+
+      // Final resume restarts watching
+      discovery.resume(client);
+      assert.strictEqual(discovery.isPaused(), false);
       assert.strictEqual(watchCalls, 2);
     });
 
