@@ -2,7 +2,7 @@ import * as assert from "node:assert/strict";
 import {
   ExtensionStateStore,
   formatFriendlyError,
-} from "../state/extension-state";
+} from "../src/state/extension-state";
 
 suite("ExtensionStateStore & Error Classification Unit Tests", () => {
   let store: ExtensionStateStore;

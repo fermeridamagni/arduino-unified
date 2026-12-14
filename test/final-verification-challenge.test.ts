@@ -3,14 +3,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { BoardDiscoveryService } from "../boards/discovery";
-import { BoardSelector } from "../boards/selector";
+import { BoardDiscoveryService } from "../src/boards/discovery";
+import { BoardSelector } from "../src/boards/selector";
 import {
   checkVersionCompatibility,
   formatVersionDisplay,
   getSupportedVersionRange,
-} from "../cli/version";
-import { validateAndResolveSketch } from "../sketches/sketch-service";
+} from "../src/cli/version";
+import { validateAndResolveSketch } from "../src/sketches/sketch-service";
 import { MockOutputChannel, ThemeColor } from "./mocks/vscode.mock";
 
 suite("Final Verification Gate — Empirical Stress Test Suite", () => {

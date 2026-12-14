@@ -3,7 +3,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ArduinoCliDownloader, calculateChecksum } from "../cli/downloader";
+import { ArduinoCliDownloader, calculateChecksum } from "../src/cli/downloader";
 import { MockOutputChannel } from "./mocks/vscode.mock";
 
 suite("ArduinoCliDownloader & Checksum Unit Tests", () => {

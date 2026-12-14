@@ -1,6 +1,6 @@
 import * as assert from "node:assert/strict";
-import { BoardDiscoveryService } from "../boards/discovery";
-import { ArduinoGrpcClient } from "../cli/grpc-client";
+import { BoardDiscoveryService } from "../src/boards/discovery";
+import { ArduinoGrpcClient } from "../src/cli/grpc-client";
 import { MockOutputChannel } from "./mocks/vscode.mock";
 
 suite("BoardDiscoveryService Unit Tests", () => {

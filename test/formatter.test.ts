@@ -3,8 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { ArduinoSettings } from "../config/settings";
-import { ArduinoFormatter } from "../format/formatter";
+import { ArduinoSettings } from "../src/config/settings";
+import { ArduinoFormatter } from "../src/format/formatter";
 import { MockOutputChannel } from "./mocks/vscode.mock";
 
 suite("ArduinoFormatter Unit & Integration Tests", function () {

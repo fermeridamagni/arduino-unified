@@ -448,7 +448,7 @@
     "pretest": "pnpm run compile-tests && pnpm run compile && pnpm run check",
     "check-types": "tsc --noEmit",
     "test": "vscode-test",
-    "test:bun": "bun test src/test",
+    "test:bun": "bun test test",
     "check": "ultracite check",
     "fix": "ultracite fix"
   },

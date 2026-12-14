@@ -3,15 +3,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { ArduinoGrpcClient } from "../cli/grpc-client";
-import { ArduinoSettings } from "../config/settings";
+import { ArduinoGrpcClient } from "../src/cli/grpc-client";
+import { ArduinoSettings } from "../src/config/settings";
 import {
   ensureSketchMainFile,
   resolveActiveSketchDir,
   SketchService,
   validateAndResolveSketch,
   validateBoardAndPortSelection,
-} from "../sketches/sketch-service";
+} from "../src/sketches/sketch-service";
 import { MockOutputChannel } from "./mocks/vscode.mock";
 
 suite("SketchService & Validation Unit Tests", () => {

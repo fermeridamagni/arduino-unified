@@ -1,9 +1,9 @@
 import * as assert from "node:assert/strict";
-import { BoardDiscoveryService } from "../boards/discovery";
-import { BoardSelector } from "../boards/selector";
-import { ArduinoGrpcClient } from "../cli/grpc-client";
-import { ArduinoSettings } from "../config/settings";
-import { ArduinoSerialMonitor } from "../monitor/serial-monitor";
+import { BoardDiscoveryService } from "../src/boards/discovery";
+import { BoardSelector } from "../src/boards/selector";
+import { ArduinoGrpcClient } from "../src/cli/grpc-client";
+import { ArduinoSettings } from "../src/config/settings";
+import { ArduinoSerialMonitor } from "../src/monitor/serial-monitor";
 import { MockOutputChannel, mockContextStore } from "./mocks/vscode.mock";
 
 suite("ArduinoSerialMonitor Unit & Integration Tests", () => {

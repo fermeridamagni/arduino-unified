@@ -3,8 +3,8 @@ import * as vscode from "vscode";
 import {
   createInitialPackageManagerState,
   packageManagerReducer,
-} from "../webview/package-manager-state";
-import { WebviewProvider } from "../webview/webview-provider";
+} from "../src/webview/package-manager-state";
+import { WebviewProvider } from "../src/webview/webview-provider";
 
 interface TestPkg {
   id: string;

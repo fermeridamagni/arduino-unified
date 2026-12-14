@@ -12,10 +12,10 @@ import {
   State,
   type StateChangeEvent,
 } from "vscode-languageclient/node";
-import { BoardConfigStore } from "../boards/config-store";
-import { ArduinoSettings } from "../config/settings";
-import { DEFAULT_ALS_VERSION } from "../language/binaries";
-import { registerLanguageSupport } from "../language/language-client";
+import { BoardConfigStore } from "../src/boards/config-store";
+import { ArduinoSettings } from "../src/config/settings";
+import { DEFAULT_ALS_VERSION } from "../src/language/binaries";
+import { registerLanguageSupport } from "../src/language/language-client";
 import {
   ArduinoLanguageServer,
   buildAlsArgs,
@@ -23,15 +23,15 @@ import {
   createUnsupportedCapabilitiesScrubFeature,
   DidCompleteBuildNotification,
   type ILanguageClient,
-} from "../language/server";
-import { ManagedBinary } from "../toolchain/managed-binary";
+} from "../src/language/server";
+import { ManagedBinary } from "../src/toolchain/managed-binary";
 import {
   detectPlatform,
   getAlsDownloadUrl,
   getArchiveTypeFromUrl,
   getBinaryName,
   getClangdDownloadUrl,
-} from "../toolchain/platform";
+} from "../src/toolchain/platform";
 import { MockOutputChannel } from "./mocks/vscode.mock";
 
 function createMockMemento(): vscode.Memento {
@@ -1032,7 +1032,13 @@ suite("Arduino Language Server & Toolchain Unit Tests", () => {
       });
 
       test("package.json contributes language 'ino' with grammar source.ino and does not attach to cpp/c/h", () => {
-        const pkgPath = path.join(__dirname, "..", "..", "package.json");
+        // Resolve repository root whether running from `test/` (Bun) or `out/test/` (tsc)
+        const repoRoot = fs.existsSync(
+          path.join(__dirname, "..", "package.json")
+        )
+          ? path.resolve(__dirname, "..")
+          : path.resolve(__dirname, "..", "..");
+        const pkgPath = path.join(repoRoot, "package.json");
         const content = fs.readFileSync(pkgPath, "utf8");
         const pkg = JSON.parse(content);
 
@@ -1059,12 +1065,7 @@ suite("Arduino Language Server & Toolchain Unit Tests", () => {
         assert.strictEqual(inoGrammar.scopeName, "source.ino");
 
         // Verify syntaxes/ino.tmLanguage.json exists and includes source.cpp
-        const grammarFilePath = path.join(
-          __dirname,
-          "..",
-          "..",
-          inoGrammar.path
-        );
+        const grammarFilePath = path.join(repoRoot, inoGrammar.path);
         assert.ok(
           fs.existsSync(grammarFilePath),
           "syntaxes/ino.tmLanguage.json must exist"

@@ -1,5 +1,5 @@
 import * as assert from "node:assert/strict";
-import { ArduinoGrpcClient } from "../cli/grpc-client";
+import { ArduinoGrpcClient } from "../src/cli/grpc-client";
 import { MockOutputChannel } from "./mocks/vscode.mock";
 
 suite("ArduinoGrpcClient Unit & Integration Tests", () => {

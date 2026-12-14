@@ -3,16 +3,16 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { ArduinoDaemon } from "../cli/daemon";
-import { ArduinoCliDownloader } from "../cli/downloader";
-import { ArduinoGrpcClient } from "../cli/grpc-client";
-import { ArduinoCliConfig } from "../config/cli-config";
-import { ArduinoSettings } from "../config/settings";
-import { ArduinoFormatter } from "../format/formatter";
+import { ArduinoDaemon } from "../src/cli/daemon";
+import { ArduinoCliDownloader } from "../src/cli/downloader";
+import { ArduinoGrpcClient } from "../src/cli/grpc-client";
+import { ArduinoCliConfig } from "../src/config/cli-config";
+import { ArduinoSettings } from "../src/config/settings";
+import { ArduinoFormatter } from "../src/format/formatter";
 import {
   SketchService,
   validateAndResolveSketch,
-} from "../sketches/sketch-service";
+} from "../src/sketches/sketch-service";
 
 const mockOutputChannel: vscode.OutputChannel = {
   name: "Test Output",

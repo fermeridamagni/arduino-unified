@@ -1222,7 +1222,7 @@ export const extensions = {
           active = true;
           try {
             // eslint-disable-next-line @typescript-eslint/no-require-imports
-            const extensionModule = require("../../extension");
+            const extensionModule = require("../../src/extension");
             if (typeof extensionModule.activate === "function") {
               const context = new MockExtensionContext();
               await extensionModule.activate(context);

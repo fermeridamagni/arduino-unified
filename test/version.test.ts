@@ -3,7 +3,7 @@ import {
   checkVersionCompatibility,
   formatVersionDisplay,
   getSupportedVersionRange,
-} from "../cli/version";
+} from "../src/cli/version";
 
 suite("Version Compatibility Unit Tests", () => {
   suite("checkVersionCompatibility", () => {

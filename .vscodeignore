@@ -5,6 +5,7 @@ out/**
 node_modules/**
 **/node_modules/**
 src/**
+test/**
 webview/**
 !webview/dist/**
 docs/**
