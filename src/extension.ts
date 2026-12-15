@@ -3,6 +3,8 @@ import * as vscode from "vscode";
 import { registerChatParticipant } from "./ai/chat-participant";
 import { registerCodeActions } from "./ai/code-actions";
 import { registerChatTools } from "./ai/tools";
+import { openMemoryAnalyzerWebview } from "./analysis/elf-analyzer";
+import { MemoryBuildTracker } from "./analysis/memory-tracker";
 import { BoardConfigStore } from "./boards/config-store";
 import { BoardDiscoveryService } from "./boards/discovery";
 import { BoardSelector } from "./boards/selector";
@@ -16,6 +18,7 @@ import {
 } from "./cli/version";
 import { registerCompileCommands } from "./commands/compile";
 import { registerUploadCommands } from "./commands/upload";
+import { uploadFilesystemImage } from "./commands/upload-filesystem";
 import { ArduinoCliConfig } from "./config/cli-config";
 import { ArduinoSettings } from "./config/settings";
 import { ArduinoDebugProvider } from "./debug/debug-provider";
@@ -79,6 +82,12 @@ export async function activate(
   const stateStore = new ExtensionStateStore();
   context.subscriptions.push(stateStore);
   stateStore.setCliState("initializing");
+
+  const memoryTracker = new MemoryBuildTracker(
+    stateStore,
+    context.workspaceState
+  );
+  context.subscriptions.push(memoryTracker);
 
   // ── Board Discovery, Selector & Store ─────────────────────
   const discovery = new BoardDiscoveryService(outputChannel);
@@ -278,6 +287,30 @@ export async function activate(
         await cleanDownloadCache({
           client: grpcClient,
           outputChannel,
+          stateStore,
+        });
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.inspectMemoryUsage",
+      async () => {
+        await openMemoryAnalyzerWebview(
+          webviewProvider,
+          stateStore,
+          memoryTracker
+        );
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.uploadFilesystem",
+      async () => {
+        await uploadFilesystemImage({
+          client: grpcClient,
+          configStore,
+          discovery,
+          languageServer,
+          outputChannel,
+          selector: boardSelector,
           stateStore,
         });
       }

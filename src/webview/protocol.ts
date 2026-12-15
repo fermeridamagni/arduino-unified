@@ -191,3 +191,45 @@ export type SerialStudioWebviewRequest =
   | { enabled: boolean; type: "STUDIO_SET_AUTO_RECONNECT" }
   | { type: "STUDIO_TOGGLE_LOG" }
   | { file: string; line: number; type: "STUDIO_OPEN_LOCATION" };
+
+// ── Flash & RAM ELF Memory Analyzer ──────────────────────────
+
+export interface MemorySectionDTO {
+  delta?: number;
+  maxSize: number;
+  name: string;
+  percent: number;
+  size: number;
+}
+
+export interface MemoryComponentBreakdownDTO {
+  flashBytes: number;
+  name: string;
+  ramBytes: number;
+  symbolCount: number;
+}
+
+export interface MemorySymbolDTO {
+  file?: string;
+  line?: number;
+  name: string;
+  owner: string;
+  region: "flash" | "ram";
+  section: string;
+  size: number;
+}
+
+export interface MemoryAnalyzerHostMessage {
+  components: MemoryComponentBreakdownDTO[];
+  fqbn: string;
+  note?: string;
+  sections: MemorySectionDTO[];
+  sketchName: string;
+  symbols: MemorySymbolDTO[];
+  type: "MEMORY_ANALYSIS_DATA";
+}
+
+export type MemoryAnalyzerWebviewRequest =
+  | { type: "MEMORY_READY" }
+  | { type: "MEMORY_REFRESH" }
+  | { file: string; line?: number; type: "MEMORY_OPEN_LOCATION" };

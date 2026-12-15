@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { LibraryExplorer } from "./panels/library-explorer";
+import { MemoryAnalyzer } from "./panels/memory-analyzer";
 import { PlatformManager } from "./panels/platform-manager";
 import { SerialPlotter } from "./panels/serial-plotter";
 import { SerialStudio } from "./panels/serial-studio";
@@ -38,10 +39,12 @@ function App() {
 			{panelMode === "platforms" && <PlatformManager />}
 			{panelMode === "plotter" && <SerialPlotter />}
 			{panelMode === "studio" && <SerialStudio />}
+			{panelMode === "memory" && <MemoryAnalyzer />}
 			{panelMode !== "libraries" &&
 				panelMode !== "platforms" &&
 				panelMode !== "plotter" &&
-				panelMode !== "studio" && (
+				panelMode !== "studio" &&
+				panelMode !== "memory" && (
 					<div className="flex h-full items-center justify-center text-red-500">
 						Unknown panel mode: {panelMode}
 					</div>

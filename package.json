@@ -185,6 +185,16 @@
         "command": "arduinoUnified.cleanDownloadCache",
         "title": "Arduino Unified: Clean Download Cache",
         "icon": "$(trash)"
+      },
+      {
+        "command": "arduinoUnified.inspectMemoryUsage",
+        "title": "Arduino Unified: Inspect Memory Usage (ELF Analyzer)",
+        "icon": "$(pie-chart)"
+      },
+      {
+        "command": "arduinoUnified.uploadFilesystem",
+        "title": "Arduino Unified: Upload Filesystem Image (LittleFS / SPIFFS)",
+        "icon": "$(database)"
       }
     ],
     "configuration": {
