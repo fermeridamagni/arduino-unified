@@ -2,19 +2,17 @@ import { useEffect, useState } from "react";
 import { LibraryExplorer } from "./panels/library-explorer";
 import { PlatformManager } from "./panels/platform-manager";
 import { SerialPlotter } from "./panels/serial-plotter";
+import { SerialStudio } from "./panels/serial-studio";
 
 function App() {
 	const [panelMode, setPanelMode] = useState<string | null>(null);
 
 	useEffect(() => {
-		// Determine which panel to render based on the dataset property
-		// injected by the VSCode extension in index.html
 		const rootElement = document.getElementById("root");
 		if (rootElement?.dataset.panelMode) {
 			setPanelMode(rootElement.dataset.panelMode);
 		}
 
-		// Also listen for mode updates from VSCode (for dev/debugging)
 		const handleMessage = (event: MessageEvent) => {
 			const message = event.data;
 			if (message.type === "SET_MODE") {
@@ -39,9 +37,11 @@ function App() {
 			{panelMode === "libraries" && <LibraryExplorer />}
 			{panelMode === "platforms" && <PlatformManager />}
 			{panelMode === "plotter" && <SerialPlotter />}
+			{panelMode === "studio" && <SerialStudio />}
 			{panelMode !== "libraries" &&
 				panelMode !== "platforms" &&
-				panelMode !== "plotter" && (
+				panelMode !== "plotter" &&
+				panelMode !== "studio" && (
 					<div className="flex h-full items-center justify-center text-red-500">
 						Unknown panel mode: {panelMode}
 					</div>

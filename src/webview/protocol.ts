@@ -146,4 +146,48 @@ export type SerialPlotterHostMessage =
 
 export type SerialPlotterWebviewRequest =
   | { type: "SERIAL_PLOTTER_READY" }
-  | { csv: string; type: "SERIAL_EXPORT_CSV" };
+  | { csv: string; type: "SERIAL_EXPORT_CSV" }
+  | { data: string; lineEnding?: string; type: "SERIAL_SEND" };
+
+// ── Pro Serial Studio ────────────────────────────────────────
+
+export interface CrashFrameDTO {
+  address: string;
+  file: string;
+  fn: string;
+  line: number;
+}
+
+export type SerialStudioHostMessage =
+  | {
+      bytes: number[];
+      data: string;
+      timestamp: number;
+      type: "STUDIO_RX";
+    }
+  | {
+      autoReconnect: boolean;
+      baudRate?: number;
+      lineEnding: string;
+      loggingPath?: string;
+      message?: string;
+      portAddress?: string;
+      status: PlotterConnectionStatus;
+      type: "STUDIO_STATE";
+    }
+  | {
+      frames: CrashFrameDTO[];
+      rawLine: string;
+      type: "STUDIO_CRASH_DECODED";
+    };
+
+export type SerialStudioWebviewRequest =
+  | { type: "STUDIO_READY" }
+  | { data: string; lineEnding?: string; type: "STUDIO_SEND" }
+  | { type: "STUDIO_CONNECT" }
+  | { type: "STUDIO_DISCONNECT" }
+  | { type: "STUDIO_RESET_BOARD" }
+  | { baudRate: number; type: "STUDIO_SET_BAUD" }
+  | { enabled: boolean; type: "STUDIO_SET_AUTO_RECONNECT" }
+  | { type: "STUDIO_TOGGLE_LOG" }
+  | { file: string; line: number; type: "STUDIO_OPEN_LOCATION" };

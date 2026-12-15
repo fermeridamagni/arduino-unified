@@ -98,6 +98,21 @@
         "icon": "$(plug)"
       },
       {
+        "command": "arduinoUnified.openSerialStudio",
+        "title": "Arduino Unified: Open Serial Studio",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "arduinoUnified.openSerialPlotter",
+        "title": "Arduino Unified: Open Serial Plotter",
+        "icon": "$(graph-line)"
+      },
+      {
+        "command": "arduinoUnified.resetBoard",
+        "title": "Arduino Unified: Reset Board (DTR/RTS)",
+        "icon": "$(debug-restart)"
+      },
+      {
         "command": "arduinoUnified.closeSerialMonitor",
         "title": "Arduino Unified: Close Serial Monitor"
       },
@@ -440,6 +455,11 @@
           "command": "arduinoUnified.openSerialMonitor",
           "when": "resourceExtname == .ino",
           "group": "navigation@3"
+        },
+        {
+          "command": "arduinoUnified.openSerialPlotter",
+          "when": "resourceExtname == .ino",
+          "group": "navigation@4"
         }
       ],
       "commandPalette": [

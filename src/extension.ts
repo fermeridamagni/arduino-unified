@@ -124,7 +124,8 @@ export async function activate(
     grpcClient,
     boardSelector,
     settings,
-    stateStore
+    stateStore,
+    discovery
   );
   const debugProvider = new ArduinoDebugProvider(
     outputChannel,
@@ -165,6 +166,12 @@ export async function activate(
       "arduinoUnified.openSerialPlotter",
       async () => {
         await serialMonitor.openPlotterWebview(webviewProvider);
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.openSerialStudio",
+      async () => {
+        await serialMonitor.openStudioWebview(webviewProvider);
       }
     )
   );

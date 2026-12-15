@@ -948,6 +948,7 @@ export class ArduinoGrpcClient extends EventEmitter {
     config?: Record<string, string>
   ): {
     write: (data: Uint8Array) => void;
+    updateConfig: (nextConfig: Record<string, string>) => void;
     onData: (callback: (data: Uint8Array) => void) => void;
     onError: (callback: (error: Error) => void) => void;
     onEnd: (callback: () => void) => void;
@@ -1018,6 +1019,16 @@ export class ArduinoGrpcClient extends EventEmitter {
     return {
       write: (data: Uint8Array) => {
         call.write({ txData: data });
+      },
+      updateConfig: (nextConfig: Record<string, string>) => {
+        call.write({
+          updatedConfiguration: {
+            settings: Object.entries(nextConfig).map(([settingId, value]) => ({
+              settingId,
+              value,
+            })),
+          },
+        });
       },
       onData: (callback: (data: Uint8Array) => void) => {
         dataCallbacks.push(callback);
