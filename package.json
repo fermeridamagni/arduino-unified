@@ -195,6 +195,16 @@
         "command": "arduinoUnified.uploadFilesystem",
         "title": "Arduino Unified: Upload Filesystem Image (LittleFS / SPIFFS)",
         "icon": "$(database)"
+      },
+      {
+        "command": "arduinoUnified.showBoardPinout",
+        "title": "Arduino Unified: Show Board Pinout & Reference",
+        "icon": "$(circuit-board)"
+      },
+      {
+        "command": "arduinoUnified.copyMcpConfig",
+        "title": "Arduino Unified: Copy Local MCP Server Config",
+        "icon": "$(plug)"
       }
     ],
     "configuration": {
@@ -372,6 +382,16 @@
             "Never modify sketch.yaml automatically"
           ],
           "description": "Keep sketch.yaml in sync when installing new libraries or board platforms."
+        },
+        "arduinoUnified.mcp.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the localhost extension-managed MCP server for AI agents (Copilot Agent Mode, Claude Code, Cursor, Codex, Antigravity)."
+        },
+        "arduinoUnified.mcp.confirmHardwareActions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Prompt for user confirmation before an external MCP client flashes firmware or installs project dependencies."
         }
       }
     },
@@ -591,6 +611,121 @@
         "inputSchema": {
           "type": "object",
           "properties": {}
+        }
+      },
+      {
+        "name": "arduino_install_library",
+        "toolReferenceName": "arduino_install_library",
+        "displayName": "Install Arduino Library",
+        "modelDescription": "Install an Arduino library by name and optional version.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Exact library name"
+            },
+            "version": {
+              "type": "string",
+              "description": "Optional pinned version"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      {
+        "name": "arduino_set_board_config",
+        "toolReferenceName": "arduino_set_board_config",
+        "displayName": "Set Arduino Board Config Option",
+        "modelDescription": "Configure an FQBN board option (e.g. cpu, PartitionScheme, CDCOnBoot).",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "option": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "option",
+            "value"
+          ]
+        }
+      },
+      {
+        "name": "arduino_list_boards",
+        "toolReferenceName": "arduino_list_boards",
+        "displayName": "List Installed Arduino Boards",
+        "modelDescription": "List installed Arduino boards across installed platforms.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "name": "arduino_serial_capture",
+        "toolReferenceName": "arduino_serial_capture",
+        "displayName": "Capture Live Arduino Serial Output",
+        "modelDescription": "Capture live serial monitor lines for a timeout window or line count.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "timeoutMs": {
+              "type": "number"
+            },
+            "maxLines": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      {
+        "name": "arduino_reset_board",
+        "toolReferenceName": "arduino_reset_board",
+        "displayName": "Reset Connected Arduino Board",
+        "modelDescription": "Pulse DTR/RTS to hardware-reset the connected Arduino board.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "arduino_get_diagnostics",
+        "toolReferenceName": "arduino_get_diagnostics",
+        "displayName": "Get Arduino Diagnostics",
+        "modelDescription": "Get active compiler and IntelliSense diagnostics across the workspace.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "arduino_sync_environment",
+        "toolReferenceName": "arduino_sync_environment",
+        "displayName": "Audit or Sync Project Environment (sketch.yaml)",
+        "modelDescription": "Audit missing boards, libraries, and URLs in sketch.yaml and optionally install them.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "autoInstall": {
+              "type": "boolean"
+            }
+          }
         }
       }
     ]

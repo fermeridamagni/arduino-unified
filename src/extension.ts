@@ -2,11 +2,13 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { registerChatParticipant } from "./ai/chat-participant";
 import { registerCodeActions } from "./ai/code-actions";
+import { ArduinoMcpServer } from "./ai/mcp-server";
 import { registerChatTools } from "./ai/tools";
 import { openMemoryAnalyzerWebview } from "./analysis/elf-analyzer";
 import { MemoryBuildTracker } from "./analysis/memory-tracker";
 import { BoardConfigStore } from "./boards/config-store";
 import { BoardDiscoveryService } from "./boards/discovery";
+import { openBoardPinoutWebview } from "./boards/pinout-service";
 import { BoardSelector } from "./boards/selector";
 import { ArduinoDaemon } from "./cli/daemon";
 import { ArduinoCliDownloader } from "./cli/downloader";
@@ -461,20 +463,90 @@ export async function activate(
   );
   registerCodeActions(context, libraryManager, stateStore);
 
-  // AI Features
+  // AI Features & Bundled MCP Server
   registerChatParticipant(
     context,
     grpcClient,
     boardSelector,
     libraryManager,
-    serialMonitor
+    serialMonitor,
+    configStore,
+    stateStore
   );
   registerChatTools(
     context,
     grpcClient,
     boardSelector,
     libraryManager,
-    serialMonitor
+    serialMonitor,
+    configStore,
+    environmentSync
+  );
+
+  const mcpServer = new ArduinoMcpServer({
+    boardSelector,
+    client: grpcClient,
+    configStore,
+    environmentSync,
+    libraryManager,
+    outputChannel,
+    serialMonitor,
+    stateStore,
+  });
+  context.subscriptions.push(mcpServer);
+
+  const mcpEnabled = vscode.workspace
+    .getConfiguration("arduinoUnified")
+    .get<boolean>("mcp.enabled", true);
+  if (mcpEnabled) {
+    mcpServer
+      .start()
+      .then(() => {
+        mcpServer.registerWithVsCode(context);
+      })
+      .catch((err) => {
+        outputChannel.appendLine(
+          `[MCP] Failed to start local MCP server: ${err instanceof Error ? err.message : String(err)}`
+        );
+      });
+  }
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "arduinoUnified.showBoardPinout",
+      async () => {
+        await openBoardPinoutWebview(
+          webviewProvider,
+          grpcClient,
+          boardSelector,
+          configStore
+        );
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.copyMcpConfig",
+      async () => {
+        if (!mcpServer.getPort()) {
+          await mcpServer.start();
+        }
+        const snippet = JSON.stringify(
+          {
+            "arduino-unified": {
+              url: mcpServer.getEndpointUrl(),
+              headers: {
+                Authorization: `Bearer ${mcpServer.getAuthToken()}`,
+              },
+            },
+          },
+          null,
+          2
+        );
+        await vscode.env.clipboard?.writeText(snippet);
+        await vscode.window.showInformationMessage(
+          `Copied Arduino Unified MCP config (${mcpServer.getEndpointUrl()}) to clipboard.`
+        );
+      }
+    )
   );
 
   // Settings Change Handler

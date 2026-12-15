@@ -233,3 +233,33 @@ export type MemoryAnalyzerWebviewRequest =
   | { type: "MEMORY_READY" }
   | { type: "MEMORY_REFRESH" }
   | { file: string; line?: number; type: "MEMORY_OPEN_LOCATION" };
+
+// ── Interactive Board Pinout & Hardware Reference ────────────
+
+export interface PinDefinitionDTO {
+  name: string;
+  role: string;
+  value: string;
+}
+
+export interface PinWarningDTO {
+  pins: string;
+  severity: "info" | "warning" | "error";
+  text: string;
+}
+
+export interface BoardPinoutHostMessage {
+  boardName: string;
+  fqbn: string;
+  logicVoltage: string;
+  pinoutUrl?: string;
+  pins: PinDefinitionDTO[];
+  type: "PINOUT_DATA";
+  variantHeaderPath?: string;
+  warnings: PinWarningDTO[];
+}
+
+export type BoardPinoutWebviewRequest =
+  | { type: "PINOUT_READY" }
+  | { type: "PINOUT_REFRESH" }
+  | { filePath: string; type: "PINOUT_OPEN_HEADER" };
