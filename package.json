@@ -145,6 +145,21 @@
         "command": "arduinoUnified.installMissingEnvironment",
         "title": "Arduino Unified: Install All Missing Project Dependencies",
         "icon": "$(cloud-download)"
+      },
+      {
+        "command": "arduinoUnified.refreshSidebar",
+        "title": "Arduino Unified: Refresh Sidebar",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "arduinoUnified.copyExampleToSketch",
+        "title": "Copy Example to New Sketch",
+        "icon": "$(files)"
+      },
+      {
+        "command": "arduinoUnified.openMonitorForDevice",
+        "title": "Open Serial Monitor for Device",
+        "icon": "$(plug)"
       }
     ],
     "configuration": {
@@ -346,7 +361,60 @@
         "path": "./syntaxes/ino.tmLanguage.json"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "arduinoUnified",
+          "title": "Arduino Unified",
+          "icon": "resources/arduino-sidebar-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "arduinoUnified": [
+        {
+          "id": "arduinoUnified.workspaceView",
+          "name": "Workspace & Target"
+        },
+        {
+          "id": "arduinoUnified.actionsView",
+          "name": "Quick Actions"
+        },
+        {
+          "id": "arduinoUnified.examplesView",
+          "name": "Examples"
+        },
+        {
+          "id": "arduinoUnified.devicesView",
+          "name": "Connected Devices"
+        }
+      ]
+    },
     "menus": {
+      "view/title": [
+        {
+          "command": "arduinoUnified.refreshSidebar",
+          "when": "view == arduinoUnified.workspaceView || view == arduinoUnified.examplesView || view == arduinoUnified.devicesView",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "arduinoUnified.installMissingEnvironment",
+          "when": "view == arduinoUnified.workspaceView && viewItem == environmentMissing",
+          "group": "inline"
+        },
+        {
+          "command": "arduinoUnified.copyExampleToSketch",
+          "when": "view == arduinoUnified.examplesView && viewItem == example",
+          "group": "inline"
+        },
+        {
+          "command": "arduinoUnified.openMonitorForDevice",
+          "when": "view == arduinoUnified.devicesView && viewItem == connectedDevice",
+          "group": "inline"
+        }
+      ],
       "editor/title": [
         {
           "command": "arduinoUnified.compile",

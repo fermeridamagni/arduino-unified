@@ -33,6 +33,7 @@ import {
   SketchService,
 } from "./sketches/sketch-service";
 import { ExtensionStateStore } from "./state/extension-state";
+import { registerSidebarViews } from "./views/sidebar";
 import { WebviewProvider } from "./webview/webview-provider";
 
 /**
@@ -188,6 +189,18 @@ export async function activate(
     workspaceState: context.workspaceState,
   });
   context.subscriptions.push(environmentSync);
+
+  // Activity Bar Sidebar & Examples Browser
+  registerSidebarViews(context, {
+    boardSelector,
+    cliConfig,
+    configStore,
+    discovery,
+    environmentSync,
+    libraryManager,
+    sketchService,
+    stateStore,
+  });
 
   context.subscriptions.push(
     vscode.commands.registerCommand(

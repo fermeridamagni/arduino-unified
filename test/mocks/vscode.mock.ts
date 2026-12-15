@@ -691,6 +691,8 @@ export type TreeItemCollapsibleState =
 
 export class TreeItem {
   label?: string;
+  description?: string;
+  tooltip?: string | MarkdownString;
   collapsibleState?: TreeItemCollapsibleState;
   iconPath?: unknown;
   command?: unknown;
