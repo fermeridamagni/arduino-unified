@@ -167,6 +167,11 @@
           "default": false,
           "description": "Optimize compilation output for debugging (disables optimizations)."
         },
+        "arduinoUnified.compile.saveBeforeCompile": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically save modified sketch files before compiling. When disabled, unsaved buffers are passed directly to the compiler."
+        },
         "arduinoUnified.upload.verbose": {
           "type": "boolean",
           "default": false,

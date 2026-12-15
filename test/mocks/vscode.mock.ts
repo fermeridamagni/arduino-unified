@@ -741,10 +741,22 @@ export const DiagnosticSeverity = {
 export type DiagnosticSeverity =
   (typeof DiagnosticSeverity)[keyof typeof DiagnosticSeverity];
 
+export class DiagnosticRelatedInformation {
+  location: Location;
+  message: string;
+
+  constructor(location: Location, message: string) {
+    this.location = location;
+    this.message = message;
+  }
+}
+
 export class Diagnostic {
   range: Range;
   message: string;
   severity: DiagnosticSeverity;
+  source?: string;
+  relatedInformation?: DiagnosticRelatedInformation[];
 
   constructor(
     range: Range,

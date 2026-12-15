@@ -53,6 +53,11 @@ export class ArduinoSettings {
     return this.config.get<boolean>("compile.optimizeForDebug", false);
   }
 
+  /** Save dirty sketch files before compiling (when false, uses gRPC source_override). */
+  get compileSaveBeforeCompile(): boolean {
+    return this.config.get<boolean>("compile.saveBeforeCompile", true);
+  }
+
   // ── Upload Settings ───────────────────────────────────────
 
   /** Show verbose output during upload. */

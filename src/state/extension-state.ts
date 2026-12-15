@@ -35,6 +35,35 @@ export type SerialMonitorStatus =
   | "error";
 
 /**
+ * Snapshot of the most recent compile output for downstream features
+ * (memory gauges, crash decoder, environment snapshot, sidebar, AI context).
+ */
+export interface LastBuildInfo {
+  boardPlatform?: {
+    id: string;
+    installDir?: string;
+    packageUrl?: string;
+    version: string;
+  };
+  buildPath?: string;
+  buildProperties?: string[];
+  executableSectionsSize?: Array<{
+    maxSize: number;
+    name: string;
+    size: number;
+  }>;
+  fqbn: string;
+  sketchDir: string;
+  success: boolean;
+  timestamp: number;
+  usedLibraries?: Array<{
+    installDir?: string;
+    name: string;
+    version: string;
+  }>;
+}
+
+/**
  * Immutable snapshot of core extension runtime state.
  */
 export interface ExtensionState {
@@ -43,6 +72,7 @@ export interface ExtensionState {
     status: CliStatus;
   };
   languageServerRunning: boolean;
+  lastBuild?: LastBuildInfo;
   operation: {
     kind: OperationKind;
     message?: string;
@@ -141,9 +171,28 @@ export class ExtensionStateStore implements vscode.Disposable {
     return {
       cli: { ...this.state.cli },
       languageServerRunning: this.state.languageServerRunning,
+      lastBuild: this.state.lastBuild ? { ...this.state.lastBuild } : undefined,
       operation: { ...this.state.operation },
       serialMonitor: { ...this.state.serialMonitor },
     };
+  }
+
+  /**
+   * Records the most recent compile build result for reuse across views and tools.
+   */
+  setLastBuild(info: LastBuildInfo): void {
+    this.state = {
+      ...this.state,
+      lastBuild: { ...info },
+    };
+    this.emitChange();
+  }
+
+  /**
+   * Returns the latest recorded build info, if any.
+   */
+  getLastBuild(): LastBuildInfo | undefined {
+    return this.state.lastBuild ? { ...this.state.lastBuild } : undefined;
   }
 
   /**

@@ -23,6 +23,7 @@ export type ProgressCallback = (data: Record<string, unknown>) => void;
 export interface StreamOptions {
   onData?: ProgressCallback;
   onError?: (error: Error) => void;
+  signal?: AbortSignal;
 }
 
 /**
@@ -190,7 +191,8 @@ export class ArduinoGrpcClient extends EventEmitter {
   }
 
   /**
-   * Compiles a sketch.
+   * Compiles a sketch. Supports unsaved editor overrides (`sourceOverride`)
+   * and cooperative stream cancellation (`signal`).
    */
   async compile(
     request: {
@@ -200,6 +202,9 @@ export class ArduinoGrpcClient extends EventEmitter {
       warnings?: string;
       exportDir?: string;
       optimizeForDebug?: boolean;
+      clean?: boolean;
+      sourceOverride?: Record<string, string>;
+      signal?: AbortSignal;
     },
     onProgress?: ProgressCallback
   ): Promise<Record<string, unknown>> {
@@ -216,8 +221,11 @@ export class ArduinoGrpcClient extends EventEmitter {
         warnings: request.warnings ?? "none",
         exportDir: request.exportDir ?? "",
         optimizeForDebug: request.optimizeForDebug ?? false,
+        clean: request.clean ?? false,
+        sourceOverride: request.sourceOverride ?? {},
       },
       {
+        signal: request.signal,
         onData: (data) => {
           const msg = data as {
             outStream?: Buffer;
@@ -244,6 +252,8 @@ export class ArduinoGrpcClient extends EventEmitter {
 
   /**
    * Uploads a compiled sketch to a board.
+   * Supports OTA authentication via `userFields` and returns `updatedUploadPort`
+   * when native-USB boards re-enumerate after flashing.
    */
   async upload(
     request: {
@@ -253,6 +263,8 @@ export class ArduinoGrpcClient extends EventEmitter {
       verbose?: boolean;
       verify?: boolean;
       programmer?: string;
+      userFields?: Record<string, string>;
+      signal?: AbortSignal;
     },
     onProgress?: ProgressCallback
   ): Promise<Record<string, unknown>> {
@@ -269,8 +281,10 @@ export class ArduinoGrpcClient extends EventEmitter {
         verbose: request.verbose ?? false,
         verify: request.verify ?? false,
         programmer: request.programmer ?? "",
+        userFields: request.userFields ?? {},
       },
       {
+        signal: request.signal,
         onData: (data) => {
           const msg = data as {
             outStream?: Buffer;
@@ -296,6 +310,46 @@ export class ArduinoGrpcClient extends EventEmitter {
   }
 
   /**
+   * Queries user-provided fields required by the upload tool (e.g., OTA password).
+   */
+  async supportedUserFields(
+    fqbn: string,
+    protocol: string
+  ): Promise<{
+    userFields: Array<{
+      toolId: string;
+      name: string;
+      label: string;
+      secret: boolean;
+    }>;
+  }> {
+    const instance = this.ensureInstance();
+    const res = await this.unaryCall<
+      Record<string, unknown>,
+      {
+        userFields?: Array<{
+          toolId?: string;
+          name?: string;
+          label?: string;
+          secret?: boolean;
+        }>;
+      }
+    >("supportedUserFields", {
+      ...instance,
+      fqbn,
+      protocol,
+    });
+    return {
+      userFields: (res.userFields ?? []).map((f) => ({
+        toolId: f.toolId ?? "",
+        name: f.name ?? "",
+        label: f.label ?? f.name ?? "",
+        secret: Boolean(f.secret),
+      })),
+    };
+  }
+
+  /**
    * Upload using a programmer (bypassing bootloader).
    */
   async uploadUsingProgrammer(
@@ -306,6 +360,8 @@ export class ArduinoGrpcClient extends EventEmitter {
       programmer: string;
       verbose?: boolean;
       verify?: boolean;
+      userFields?: Record<string, string>;
+      signal?: AbortSignal;
     },
     onProgress?: ProgressCallback
   ): Promise<Record<string, unknown>> {
@@ -322,14 +378,32 @@ export class ArduinoGrpcClient extends EventEmitter {
         programmer: request.programmer,
         verbose: request.verbose ?? false,
         verify: request.verify ?? false,
+        userFields: request.userFields ?? {},
       },
       {
+        signal: request.signal,
         onData: (data) => {
-          const msg = data as { result?: Record<string, unknown> };
+          const msg = data as {
+            outStream?: Buffer;
+            errStream?: Buffer;
+            result?: Record<string, unknown>;
+          };
+          if (msg.outStream) {
+            onProgress?.({
+              type: "stdout",
+              text: Buffer.from(msg.outStream).toString("utf8"),
+            });
+          } else if (msg.errStream) {
+            onProgress?.({
+              type: "stderr",
+              text: Buffer.from(msg.errStream).toString("utf8"),
+            });
+          } else {
+            onProgress?.(data);
+          }
           if (msg.result) {
             result = msg.result;
           }
-          onProgress?.(data);
         },
       }
     );
@@ -347,6 +421,8 @@ export class ArduinoGrpcClient extends EventEmitter {
       programmer: string;
       verbose?: boolean;
       verify?: boolean;
+      userFields?: Record<string, string>;
+      signal?: AbortSignal;
     },
     onProgress?: ProgressCallback
   ): Promise<void> {
@@ -361,8 +437,9 @@ export class ArduinoGrpcClient extends EventEmitter {
         programmer: request.programmer,
         verbose: request.verbose ?? false,
         verify: request.verify ?? false,
+        userFields: request.userFields ?? {},
       },
-      { onData: onProgress }
+      { signal: request.signal, onData: onProgress }
     );
   }
 
@@ -880,21 +957,42 @@ export class ArduinoGrpcClient extends EventEmitter {
         return;
       }
 
+      if (options.signal?.aborted) {
+        reject(new Error("Operation cancelled"));
+        return;
+      }
+
       const stream = fn.call(
         this.service,
         request
       ) as grpc.ClientReadableStream<Record<string, unknown>>;
+
+      const onAbort = (): void => {
+        stream.cancel();
+      };
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+
+      const cleanupAbort = (): void => {
+        options.signal?.removeEventListener("abort", onAbort);
+      };
 
       stream.on("data", (data: Record<string, unknown>) => {
         options.onData?.(data);
       });
 
       stream.on("error", (error: Error) => {
+        cleanupAbort();
+        const grpcErr = error as grpc.ServiceError;
+        if (grpcErr.code === grpc.status.CANCELLED || options.signal?.aborted) {
+          reject(new Error("Operation cancelled"));
+          return;
+        }
         options.onError?.(error);
         reject(error);
       });
 
       stream.on("end", () => {
+        cleanupAbort();
         resolve();
       });
     });
