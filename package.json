@@ -160,6 +160,16 @@
         "command": "arduinoUnified.openMonitorForDevice",
         "title": "Open Serial Monitor for Device",
         "icon": "$(plug)"
+      },
+      {
+        "command": "arduinoUnified.runDoctor",
+        "title": "Arduino Unified: Run Environment & Connection Doctor",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "arduinoUnified.cleanDownloadCache",
+        "title": "Arduino Unified: Clean Download Cache",
+        "icon": "$(trash)"
       }
     ],
     "configuration": {

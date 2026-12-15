@@ -872,6 +872,49 @@ export class EnvironmentSyncService implements vscode.Disposable {
     }
   }
 
+  private async installSingleLibraryItem(
+    sketchDir: string,
+    item: MissingEnvironmentItem,
+    summary: EnvironmentInstallSummary,
+    progress: vscode.Progress<{ message?: string }>
+  ): Promise<void> {
+    const kind = String(item.payload.kind ?? "index");
+    try {
+      if (kind === "index") {
+        const name = String(item.payload.name ?? "");
+        const version = item.payload.version as string | undefined;
+        progress.report({ message: `Installing library ${name}...` });
+        await this.deps.libraryManager.install(name, version, (msg) => {
+          progress.report({ message: `${name}: ${msg}` });
+        });
+        summary.applied.push(item.label);
+      } else if (kind === "git") {
+        const url = String(item.payload.url ?? "");
+        progress.report({ message: `Installing Git library ${url}...` });
+        await this.deps.libraryManager.installFromGit(url);
+        summary.applied.push(item.label);
+      } else if (kind === "zip") {
+        const rawZipPath = String(item.payload.path ?? "");
+        const resolvedZip = path.isAbsolute(rawZipPath)
+          ? rawZipPath
+          : path.resolve(sketchDir, rawZipPath);
+        progress.report({ message: `Installing ZIP library ${rawZipPath}...` });
+        await this.deps.libraryManager.installFromZip(resolvedZip);
+        summary.applied.push(item.label);
+      } else if (kind === "dir") {
+        summary.failed.push({
+          item,
+          error: `Local directory "${String(item.payload.path ?? "")}" must exist relative to ${sketchDir}`,
+        });
+      }
+    } catch (error) {
+      summary.failed.push({
+        item,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   private async installLibraryItems(
     sketchDir: string,
     libraryItems: MissingEnvironmentItem[],
@@ -879,8 +922,7 @@ export class EnvironmentSyncService implements vscode.Disposable {
     progress: vscode.Progress<{ message?: string }>,
     token: vscode.CancellationToken
   ): Promise<void> {
-    const hasIndexLibs = libraryItems.some((i) => i.payload.kind === "index");
-    if (hasIndexLibs) {
+    if (libraryItems.some((i) => i.payload.kind === "index")) {
       progress.report({ message: "Updating library index..." });
       try {
         await this.deps.client.updateLibrariesIndex();
@@ -889,39 +931,9 @@ export class EnvironmentSyncService implements vscode.Disposable {
       }
     }
 
-    for (const item of libraryItems) {
-      if (token.isCancellationRequested) {
-        summary.cancelled = true;
-        break;
-      }
-      const kind = String(item.payload.kind ?? "index");
-      try {
-        if (kind === "index") {
-          const name = String(item.payload.name ?? "");
-          const version = item.payload.version as string | undefined;
-          progress.report({ message: `Installing library ${name}...` });
-          await this.deps.libraryManager.install(name, version, (msg) => {
-            progress.report({ message: `${name}: ${msg}` });
-          });
-          summary.applied.push(item.label);
-        } else if (kind === "dir") {
-          summary.failed.push({
-            item,
-            error: `Local directory "${String(item.payload.path ?? "")}" must exist relative to ${sketchDir}`,
-          });
-        } else {
-          summary.failed.push({
-            item,
-            error: `Automatic install for ${kind} libraries requires Board/Library Manager`,
-          });
-        }
-      } catch (error) {
-        summary.failed.push({
-          item,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
+    await this.runCancellableBatch(libraryItems, summary, token, (item) =>
+      this.installSingleLibraryItem(sketchDir, item, summary, progress)
+    );
   }
 
   private async installToolchainItem(

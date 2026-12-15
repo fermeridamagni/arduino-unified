@@ -593,6 +593,26 @@ export class ArduinoGrpcClient extends EventEmitter {
   }
 
   /**
+   * Upgrades an installed platform to its latest version.
+   */
+  async platformUpgrade(
+    platformPackage: string,
+    architecture: string,
+    onProgress?: ProgressCallback
+  ): Promise<void> {
+    const instance = this.ensureInstance();
+    await this.serverStreamCall(
+      "platformUpgrade",
+      {
+        ...instance,
+        platformPackage,
+        architecture,
+      },
+      { onData: onProgress }
+    );
+  }
+
+  /**
    * Searches libraries.
    */
   async librarySearch(query: string): Promise<Record<string, unknown>> {
@@ -658,6 +678,77 @@ export class ArduinoGrpcClient extends EventEmitter {
       },
       { onData: onProgress }
     );
+  }
+
+  /**
+   * Upgrades all installed libraries to their newest versions.
+   */
+  async libraryUpgradeAll(onProgress?: ProgressCallback): Promise<void> {
+    const instance = this.ensureInstance();
+    await this.serverStreamCall("libraryUpgradeAll", instance, {
+      onData: onProgress,
+    });
+  }
+
+  /**
+   * Installs a library from a local `.zip` archive.
+   */
+  async zipLibraryInstall(
+    pathToZip: string,
+    overwrite = true,
+    onProgress?: ProgressCallback
+  ): Promise<void> {
+    const instance = this.ensureInstance();
+    await this.serverStreamCall(
+      "zipLibraryInstall",
+      {
+        ...instance,
+        path: pathToZip,
+        overwrite,
+      },
+      { onData: onProgress }
+    );
+  }
+
+  /**
+   * Installs a library from a Git repository URL.
+   */
+  async gitLibraryInstall(
+    url: string,
+    overwrite = true,
+    onProgress?: ProgressCallback
+  ): Promise<void> {
+    const instance = this.ensureInstance();
+    await this.serverStreamCall(
+      "gitLibraryInstall",
+      {
+        ...instance,
+        url,
+        overwrite,
+      },
+      { onData: onProgress }
+    );
+  }
+
+  /**
+   * Checks whether a newer Arduino CLI release is available.
+   */
+  async checkForArduinoCLIUpdates(
+    forceCheck = true
+  ): Promise<{ newestVersion: string }> {
+    const res = await this.unaryCall<
+      { forceCheck: boolean },
+      { newestVersion?: string }
+    >("checkForArduinoCLIUpdates", { forceCheck });
+    return { newestVersion: res.newestVersion ?? "" };
+  }
+
+  /**
+   * Cleans the Arduino CLI staging/download cache directory.
+   */
+  async cleanDownloadCacheDirectory(): Promise<void> {
+    const instance = this.ensureInstance();
+    await this.unaryCall("cleanDownloadCacheDirectory", instance);
   }
 
   /**

@@ -26,6 +26,7 @@ export interface WebviewErrorMessage {
 // ── Platform Manager (Board Manager) ─────────────────────────
 
 export interface PlatformItemDTO {
+  availableVersions?: string[];
   boards?: Array<{ fqbn: string; name: string }>;
   description: string;
   id: string;
@@ -36,11 +37,19 @@ export interface PlatformItemDTO {
   name: string;
 }
 
+export interface BoardUrlPresetDTO {
+  id: string;
+  name: string;
+  url: string;
+}
+
 export type PlatformWebviewRequest =
   | { query: string; requestId?: number; type: "PLATFORM_SEARCH" }
-  | { id: string; type: "PLATFORM_INSTALL" }
+  | { id: string; type: "PLATFORM_INSTALL"; version?: string }
   | { id: string; type: "PLATFORM_UNINSTALL" }
-  | { type: "PLATFORM_UPDATE_INDEX" };
+  | { type: "PLATFORM_UPDATE_INDEX" }
+  | { type: "PLATFORM_GET_URLS" }
+  | { type: "PLATFORM_SET_URLS"; urls: string[] };
 
 export type PlatformWebviewResponse =
   | {
@@ -54,19 +63,26 @@ export type PlatformWebviewResponse =
       percent?: number;
       type: "PLATFORM_PROGRESS";
     }
-  | { id: string; type: "PLATFORM_INSTALL_COMPLETE" }
+  | { id: string; installedVersion?: string; type: "PLATFORM_INSTALL_COMPLETE" }
   | { id: string; type: "PLATFORM_UNINSTALL_COMPLETE" }
   | { type: "PLATFORM_INDEX_UPDATED" }
+  | {
+      presets: BoardUrlPresetDTO[];
+      type: "PLATFORM_URLS_UPDATED";
+      urls: string[];
+    }
   | WebviewErrorMessage;
 
 // ── Library Manager ──────────────────────────────────────────
 
 export interface LibraryItemDTO {
   author: string;
+  availableVersions?: string[];
   category: string;
   installed: boolean;
   installedVersion?: string;
   name: string;
+  providesIncludes?: string[];
   sentence: string;
   version: string;
 }
@@ -74,9 +90,13 @@ export interface LibraryItemDTO {
 export type LibraryWebviewRequest =
   | { query: string; requestId?: number; type: "LIBRARY_SEARCH" }
   | { requestId?: number; type: "LIBRARY_LIST_INSTALLED" }
-  | { name: string; type: "LIBRARY_INSTALL" }
+  | { name: string; type: "LIBRARY_INSTALL"; version?: string }
   | { name: string; type: "LIBRARY_UNINSTALL"; version?: string }
-  | { type: "LIBRARY_UPDATE_INDEX" };
+  | { type: "LIBRARY_UPDATE_INDEX" }
+  | { type: "LIBRARY_UPGRADE_ALL" }
+  | { type: "LIBRARY_INSTALL_ZIP" }
+  | { type: "LIBRARY_INSTALL_GIT"; url?: string }
+  | { includes?: string[]; name: string; type: "LIBRARY_INSERT_INCLUDE" };
 
 export type LibraryWebviewResponse =
   | {
@@ -95,9 +115,14 @@ export type LibraryWebviewResponse =
       percent?: number;
       type: "LIBRARY_PROGRESS";
     }
-  | { name: string; type: "LIBRARY_INSTALL_COMPLETE" }
+  | {
+      installedVersion?: string;
+      name: string;
+      type: "LIBRARY_INSTALL_COMPLETE";
+    }
   | { name: string; type: "LIBRARY_UNINSTALL_COMPLETE" }
   | { type: "LIBRARY_INDEX_UPDATED" }
+  | { type: "LIBRARY_UPGRADE_ALL_COMPLETE" }
   | WebviewErrorMessage;
 
 // ── Serial Plotter ───────────────────────────────────────────

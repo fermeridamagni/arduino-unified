@@ -1,11 +1,12 @@
-import { Cpu } from "lucide-react";
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { Cpu, Globe, Plus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
 	createInitialPackageManagerState,
 	packageManagerReducer,
 	type RetryablePackageAction,
 } from "../../../src/webview/package-manager-state";
 import type {
+	BoardUrlPresetDTO,
 	PlatformItemDTO,
 	PlatformWebviewRequest,
 	PlatformWebviewResponse,
@@ -22,6 +23,10 @@ export function PlatformManager() {
 		undefined,
 		createInitialPackageManagerState<PlatformItemDTO>,
 	);
+	const [showUrlsDrawer, setShowUrlsDrawer] = useState(false);
+	const [boardUrls, setBoardUrls] = useState<string[]>([]);
+	const [presets, setPresets] = useState<BoardUrlPresetDTO[]>([]);
+	const [customUrl, setCustomUrl] = useState("");
 	const requestSeqRef = useRef(0);
 	const lastQueryRef = useRef("");
 
@@ -41,9 +46,9 @@ export function PlatformManager() {
 	);
 
 	const handleInstall = useCallback(
-		(id: string, _isUpdate: boolean) => {
+		(id: string, _isUpdate: boolean, version?: string) => {
 			dispatch({ id, type: "INSTALL_START" });
-			sendRequest({ id, type: "PLATFORM_INSTALL" });
+			sendRequest({ id, type: "PLATFORM_INSTALL", version });
 		},
 		[sendRequest],
 	);
@@ -61,8 +66,38 @@ export function PlatformManager() {
 		sendRequest({ type: "PLATFORM_UPDATE_INDEX" });
 	}, [sendRequest]);
 
+	const saveBoardUrls = useCallback(
+		(nextUrls: string[]) => {
+			setBoardUrls(nextUrls);
+			dispatch({ type: "INDEX_UPDATE_START" });
+			sendRequest({ type: "PLATFORM_SET_URLS", urls: nextUrls });
+		},
+		[sendRequest],
+	);
+
+	const togglePresetUrl = useCallback(
+		(url: string) => {
+			const exists = boardUrls.includes(url);
+			const next = exists
+				? boardUrls.filter((u) => u !== url)
+				: [...boardUrls, url];
+			saveBoardUrls(next);
+		},
+		[boardUrls, saveBoardUrls],
+	);
+
+	const handleAddCustomUrl = useCallback(() => {
+		const trimmed = customUrl.trim();
+		if (!trimmed || boardUrls.includes(trimmed)) {
+			return;
+		}
+		setCustomUrl("");
+		saveBoardUrls([...boardUrls, trimmed]);
+	}, [boardUrls, customUrl, saveBoardUrls]);
+
 	useEffect(() => {
 		handleSearch("");
+		sendRequest({ type: "PLATFORM_GET_URLS" });
 
 		const handleMessage = (event: MessageEvent) => {
 			const message = event.data as PlatformWebviewResponse;
@@ -96,7 +131,8 @@ export function PlatformManager() {
 								? {
 										...plat,
 										installed: true,
-										installedVersion: plat.latestVersion,
+										installedVersion:
+											message.installedVersion ?? plat.latestVersion,
 									}
 								: plat,
 						type: "INSTALL_COMPLETE",
@@ -121,6 +157,11 @@ export function PlatformManager() {
 				case "PLATFORM_INDEX_UPDATED":
 					dispatch({ type: "INDEX_UPDATED" });
 					handleSearch(lastQueryRef.current);
+					break;
+
+				case "PLATFORM_URLS_UPDATED":
+					setBoardUrls(message.urls);
+					setPresets(message.presets);
 					break;
 
 				case "ERROR": {
@@ -153,7 +194,7 @@ export function PlatformManager() {
 
 		window.addEventListener("message", handleMessage);
 		return () => window.removeEventListener("message", handleMessage);
-	}, [handleSearch]);
+	}, [handleSearch, sendRequest]);
 
 	const handleRetry = useCallback(() => {
 		const action = state.lastFailedAction;
@@ -183,6 +224,7 @@ export function PlatformManager() {
 	]);
 
 	const items: PackageItem[] = state.results.map((plat) => ({
+		availableVersions: plat.availableVersions,
 		id: plat.id,
 		name: plat.name,
 		version: plat.latestVersion,
@@ -201,6 +243,93 @@ export function PlatformManager() {
 			emptyIcon={<Cpu size={48} />}
 			emptyMessage="No platforms found. Try updating your core index."
 			error={state.error}
+			extraHeaderActions={
+				<button
+					type="button"
+					className="oled-btn px-3 py-1 text-xs"
+					onClick={() => setShowUrlsDrawer((prev) => !prev)}
+					title="Manage 3rd-party Board Manager URLs (ESP32, ESP8266, RP2040, STM32...)"
+				>
+					<Globe size={14} />
+					Board URLs ({boardUrls.length})
+				</button>
+			}
+			extraTopContent={
+				showUrlsDrawer ? (
+					<div className="oled-card mb-4 space-y-3 p-4">
+						<div className="flex items-center justify-between">
+							<h2 className="font-semibold text-sm text-white">
+								3rd-Party Board Manager URLs
+							</h2>
+							<span className="text-arduino-text-muted text-xs">
+								One-click presets automatically sync & refresh index
+							</span>
+						</div>
+
+						<div className="flex flex-wrap gap-2">
+							{presets.map((preset) => {
+								const active = boardUrls.includes(preset.url);
+								return (
+									<button
+										key={preset.id}
+										type="button"
+										onClick={() => togglePresetUrl(preset.url)}
+										className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
+											active
+												? "border-[#00979C] bg-[#002a2c] text-[#00d4db]"
+												: "border-[#333] bg-[#111] text-[#aaa] hover:border-[#555]"
+										}`}
+									>
+										{active ? "✓ " : "+ "}
+										{preset.name}
+									</button>
+								);
+							})}
+						</div>
+
+						<div className="flex gap-2">
+							<input
+								className="oled-input flex-1 text-xs"
+								onChange={(e) => setCustomUrl(e.target.value)}
+								placeholder="Add custom package_*_index.json URL..."
+								type="url"
+								value={customUrl}
+							/>
+							<button
+								type="button"
+								className="oled-btn-primary px-3 py-1 text-xs"
+								onClick={handleAddCustomUrl}
+							>
+								<Plus size={14} />
+								Add
+							</button>
+						</div>
+
+						{boardUrls.length > 0 && (
+							<ul className="space-y-1 text-xs">
+								{boardUrls.map((url) => (
+									<li
+										key={url}
+										className="flex items-center justify-between rounded bg-[#0c0c0c] px-2 py-1 font-mono text-[#aaa]"
+									>
+										<span className="truncate pr-2">{url}</span>
+										<button
+											type="button"
+											aria-label={`Remove ${url}`}
+											className="text-red-400 hover:text-red-300"
+											onClick={() =>
+												saveBoardUrls(boardUrls.filter((u) => u !== url))
+											}
+										>
+											<Trash2 size={13} />
+										</button>
+									</li>
+								))}
+							</ul>
+						)}
+					</div>
+				) : null
+			}
 			icon={<Cpu className="text-[#00979C]" size={24} />}
 			installingId={state.installingId}
 			loading={state.loading}

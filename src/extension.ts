@@ -19,6 +19,7 @@ import { registerUploadCommands } from "./commands/upload";
 import { ArduinoCliConfig } from "./config/cli-config";
 import { ArduinoSettings } from "./config/settings";
 import { ArduinoDebugProvider } from "./debug/debug-provider";
+import { cleanDownloadCache, executeDoctorCommand } from "./diagnostics/doctor";
 import { EnvironmentSyncService } from "./environment/environment-sync";
 import { ArduinoFormatter } from "./format/formatter";
 import { LanguageBinariesManager } from "./language/binaries";
@@ -113,7 +114,9 @@ export async function activate(
     grpcClient,
     discovery,
     webviewProvider,
-    stateStore
+    stateStore,
+    settings,
+    cliConfig
   );
   context.subscriptions.push(platformManager);
   const serialMonitor = new ArduinoSerialMonitor(
@@ -250,6 +253,26 @@ export async function activate(
           return;
         }
         await environmentSync.installMissingItems(audit, audit.missingItems);
+      }
+    ),
+    vscode.commands.registerCommand("arduinoUnified.runDoctor", async () => {
+      await executeDoctorCommand({
+        binariesManager,
+        cliConfig,
+        client: grpcClient,
+        outputChannel,
+        settings,
+        stateStore,
+      });
+    }),
+    vscode.commands.registerCommand(
+      "arduinoUnified.cleanDownloadCache",
+      async () => {
+        await cleanDownloadCache({
+          client: grpcClient,
+          outputChannel,
+          stateStore,
+        });
       }
     )
   );
