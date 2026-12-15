@@ -392,9 +392,46 @@
           "type": "boolean",
           "default": true,
           "description": "Prompt for user confirmation before an external MCP client flashes firmware or installs project dependencies."
+        },
+        "arduinoUnified.testing.timeoutMs": {
+          "type": "number",
+          "default": 30000,
+          "description": "Maximum time (in milliseconds) to wait for AUnit/Unity serial test results after flashing."
         }
       }
     },
+    "taskDefinitions": [
+      {
+        "type": "arduino",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "compile",
+              "upload",
+              "exportBinary",
+              "uploadFilesystem"
+            ],
+            "description": "Arduino build or flash action to run."
+          },
+          "sketchPath": {
+            "type": "string",
+            "description": "Optional path to the sketch folder."
+          },
+          "fqbn": {
+            "type": "string",
+            "description": "Optional FQBN override."
+          },
+          "optimizeForDebug": {
+            "type": "boolean",
+            "description": "Optimize binary output for hardware debugging."
+          }
+        }
+      }
+    ],
     "languages": [
       {
         "id": "ino",

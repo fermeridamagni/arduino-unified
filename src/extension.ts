@@ -39,6 +39,8 @@ import {
   SketchService,
 } from "./sketches/sketch-service";
 import { ExtensionStateStore } from "./state/extension-state";
+import { registerArduinoTaskProvider } from "./tasks/task-provider";
+import { registerSerialTestRunner } from "./testing/serial-test-runner";
 import { registerSidebarViews } from "./views/sidebar";
 import { WebviewProvider } from "./webview/webview-provider";
 
@@ -222,6 +224,10 @@ export async function activate(
     sketchService,
     stateStore,
   });
+
+  // Native VS Code TaskProvider & Hardware-in-the-Loop Serial Test Runner
+  registerArduinoTaskProvider(context);
+  registerSerialTestRunner(context, serialMonitor, outputChannel);
 
   context.subscriptions.push(
     vscode.commands.registerCommand(
