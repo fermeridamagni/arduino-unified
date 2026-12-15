@@ -133,27 +133,39 @@ export class ArduinoGrpcClient extends EventEmitter {
 
   /**
    * Initializes the Arduino Core instance (loads platforms and libraries indexes).
+   * Optionally binds the instance to a `sketch.yaml` build profile.
    */
-  async initInstance(onProgress?: ProgressCallback): Promise<void> {
+  async initInstance(
+    onProgress?: ProgressCallback,
+    options?: { profile?: string; sketchPath?: string }
+  ): Promise<void> {
     const instance = this.ensureInstance();
 
-    await this.serverStreamCall("init", instance, {
-      onData: (data) => {
-        const msg = data as {
-          message?: string;
-          initProgress?: unknown;
-          error?: unknown;
-        };
-        if (msg.initProgress) {
-          onProgress?.(msg.initProgress as Record<string, unknown>);
-        }
-        if (msg.error) {
-          this.outputChannel.appendLine(
-            `[gRPC] Init warning: ${JSON.stringify(msg.error)}`
-          );
-        }
+    await this.serverStreamCall(
+      "init",
+      {
+        ...instance,
+        profile: options?.profile ?? "",
+        sketchPath: options?.sketchPath ?? "",
       },
-    });
+      {
+        onData: (data) => {
+          const msg = data as {
+            message?: string;
+            initProgress?: unknown;
+            error?: unknown;
+          };
+          if (msg.initProgress) {
+            onProgress?.(msg.initProgress as Record<string, unknown>);
+          }
+          if (msg.error) {
+            this.outputChannel.appendLine(
+              `[gRPC] Init warning: ${JSON.stringify(msg.error)}`
+            );
+          }
+        },
+      }
+    );
 
     this.outputChannel.appendLine("[gRPC] Instance initialized successfully");
     this.emit("ready");
@@ -682,6 +694,126 @@ export class ArduinoGrpcClient extends EventEmitter {
    */
   async loadSketch(sketchPath: string): Promise<Record<string, unknown>> {
     return this.unaryCall("loadSketch", { sketchPath });
+  }
+
+  /**
+   * Sets sketch default FQBN, port, protocol, and programmer in `sketch.yaml`.
+   */
+  async setSketchDefaults(request: {
+    defaultFqbn?: string;
+    defaultPortAddress?: string;
+    defaultPortProtocol?: string;
+    defaultProgrammer?: string;
+    sketchPath: string;
+  }): Promise<Record<string, unknown>> {
+    return this.unaryCall("setSketchDefaults", {
+      sketchPath: request.sketchPath,
+      defaultFqbn: request.defaultFqbn ?? "",
+      defaultPortAddress: request.defaultPortAddress ?? "",
+      defaultPortProtocol: request.defaultPortProtocol ?? "",
+      defaultProgrammer: request.defaultProgrammer ?? "",
+    });
+  }
+
+  /**
+   * Creates a build profile inside `sketch.yaml`.
+   */
+  async profileCreate(request: {
+    defaultProfile?: boolean;
+    fqbn: string;
+    profileName: string;
+    sketchPath: string;
+  }): Promise<void> {
+    const instance = this.ensureInstance();
+    await this.unaryCall("profileCreate", {
+      ...instance,
+      sketchPath: request.sketchPath,
+      profileName: request.profileName,
+      fqbn: request.fqbn,
+      defaultProfile: request.defaultProfile ?? false,
+    });
+  }
+
+  /**
+   * Adds a library reference to a `sketch.yaml` build profile.
+   */
+  async profileLibAdd(request: {
+    addDependencies?: boolean;
+    library:
+      | {
+          indexLibrary: {
+            isDependency?: boolean;
+            name: string;
+            version?: string;
+          };
+        }
+      | { localLibrary: { path: string } };
+    noOverwrite?: boolean;
+    profileName: string;
+    sketchPath: string;
+  }): Promise<Record<string, unknown>> {
+    const instance = this.ensureInstance();
+    return this.unaryCall("profileLibAdd", {
+      ...instance,
+      sketchPath: request.sketchPath,
+      profileName: request.profileName,
+      library: request.library,
+      addDependencies: request.addDependencies ?? true,
+      noOverwrite: request.noOverwrite ?? false,
+    });
+  }
+
+  /**
+   * Removes a library reference from a `sketch.yaml` build profile.
+   */
+  async profileLibRemove(request: {
+    library:
+      | {
+          indexLibrary: {
+            isDependency?: boolean;
+            name: string;
+            version?: string;
+          };
+        }
+      | { localLibrary: { path: string } };
+    profileName: string;
+    removeDependencies?: boolean;
+    sketchPath: string;
+  }): Promise<Record<string, unknown>> {
+    const instance = this.ensureInstance();
+    return this.unaryCall("profileLibRemove", {
+      ...instance,
+      sketchPath: request.sketchPath,
+      profileName: request.profileName,
+      library: request.library,
+      removeDependencies: request.removeDependencies ?? false,
+    });
+  }
+
+  /**
+   * Lists library references declared in a `sketch.yaml` build profile.
+   */
+  async profileLibList(
+    sketchPath: string,
+    profileName = ""
+  ): Promise<Record<string, unknown>> {
+    return this.unaryCall("profileLibList", {
+      sketchPath,
+      profileName,
+    });
+  }
+
+  /**
+   * Sets the default build profile in `sketch.yaml`.
+   */
+  async profileSetDefault(
+    sketchPath: string,
+    profileName: string
+  ): Promise<void> {
+    await this.unaryCall("profileSetDefault", {
+      sketchPath,
+      profileName,
+    });
   }
 
   /**

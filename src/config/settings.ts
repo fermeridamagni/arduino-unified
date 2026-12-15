@@ -16,6 +16,11 @@ export type WarningLevel = "none" | "default" | "more" | "all";
 export type LineEnding = "none" | "nl" | "cr" | "nlcr";
 
 /**
+ * Behavior when installing a new library or platform in a project with `sketch.yaml`.
+ */
+export type AutoRecordDependencyMode = "prompt" | "always" | "never";
+
+/**
  * Provides typed access to all Arduino Unified VSCode settings.
  * All settings are namespaced under `arduinoUnified.*`.
  */
@@ -152,6 +157,21 @@ export class ArduinoSettings {
     return this.config.get<string>(
       "sketch.template",
       "void setup() {\n  // put your setup code here, to run once:\n}\n\nvoid loop() {\n  // put your main code here, to run repeatedly:\n}\n"
+    );
+  }
+
+  // ── Environment Sync Settings ─────────────────────────────
+
+  /** Automatically audit sketch.yaml and notify when development dependencies are missing. */
+  get environmentAutoCheck(): boolean {
+    return this.config.get<boolean>("environment.autoCheck", true);
+  }
+
+  /** Whether newly installed libraries/platforms should be recorded in sketch.yaml. */
+  get environmentAutoRecordDependencies(): AutoRecordDependencyMode {
+    return this.config.get<AutoRecordDependencyMode>(
+      "environment.autoRecordDependencies",
+      "prompt"
     );
   }
 

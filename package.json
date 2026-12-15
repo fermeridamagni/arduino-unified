@@ -125,6 +125,26 @@
       {
         "command": "arduinoUnified.showOutput",
         "title": "Arduino Unified: Show Output"
+      },
+      {
+        "command": "arduinoUnified.selectProfile",
+        "title": "Arduino Unified: Select Build Profile (sketch.yaml)",
+        "icon": "$(layers)"
+      },
+      {
+        "command": "arduinoUnified.snapshotEnvironment",
+        "title": "Arduino Unified: Save Current Environment to sketch.yaml",
+        "icon": "$(save-all)"
+      },
+      {
+        "command": "arduinoUnified.checkEnvironment",
+        "title": "Arduino Unified: Check & Sync Project Environment",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "arduinoUnified.installMissingEnvironment",
+        "title": "Arduino Unified: Install All Missing Project Dependencies",
+        "icon": "$(cloud-download)"
       }
     ],
     "configuration": {
@@ -282,6 +302,26 @@
           "default": "void setup() {\n  // put your setup code here, to run once:\n}\n\nvoid loop() {\n  // put your main code here, to run repeatedly:\n}\n",
           "editPresentation": "multilineText",
           "description": "Template content for new Arduino sketches."
+        },
+        "arduinoUnified.environment.autoCheck": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically check sketch.yaml when opening or switching sketches and show a notification with one-click auto-install if any boards, libraries, URLs, or tools are missing."
+        },
+        "arduinoUnified.environment.autoRecordDependencies": {
+          "type": "string",
+          "default": "prompt",
+          "enum": [
+            "prompt",
+            "always",
+            "never"
+          ],
+          "enumDescriptions": [
+            "Ask whether to add newly installed libraries/platforms to sketch.yaml",
+            "Automatically keep sketch.yaml updated when installing libraries or platforms",
+            "Never modify sketch.yaml automatically"
+          ],
+          "description": "Keep sketch.yaml in sync when installing new libraries or board platforms."
         }
       }
     },

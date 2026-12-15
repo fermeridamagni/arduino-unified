@@ -19,6 +19,7 @@ import { registerUploadCommands } from "./commands/upload";
 import { ArduinoCliConfig } from "./config/cli-config";
 import { ArduinoSettings } from "./config/settings";
 import { ArduinoDebugProvider } from "./debug/debug-provider";
+import { EnvironmentSyncService } from "./environment/environment-sync";
 import { ArduinoFormatter } from "./format/formatter";
 import { LanguageBinariesManager } from "./language/binaries";
 import { registerLanguageSupport } from "./language/language-client";
@@ -173,6 +174,72 @@ export async function activate(
     settings,
     outputChannel
   );
+  const environmentSync = new EnvironmentSyncService({
+    binariesManager,
+    boardSelector,
+    cliConfig,
+    client: grpcClient,
+    configStore,
+    libraryManager,
+    outputChannel,
+    platformManager,
+    settings,
+    stateStore,
+    workspaceState: context.workspaceState,
+  });
+  context.subscriptions.push(environmentSync);
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "arduinoUnified.selectProfile",
+      async () => {
+        await environmentSync.selectProfile();
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.snapshotEnvironment",
+      async () => {
+        await environmentSync.snapshotCurrentEnvironment();
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.checkEnvironment",
+      async () => {
+        const sketchDir = await resolveActiveSketchDir({
+          currentSketchDir: languageServer.getCurrentSketchDir(),
+        });
+        if (!sketchDir) {
+          await vscode.window.showInformationMessage(
+            "Open an Arduino sketch first to check its environment."
+          );
+          return;
+        }
+        await environmentSync.checkAndNotify(sketchDir, { force: true });
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.installMissingEnvironment",
+      async () => {
+        const sketchDir = await resolveActiveSketchDir({
+          currentSketchDir: languageServer.getCurrentSketchDir(),
+        });
+        if (!sketchDir) {
+          await vscode.window.showInformationMessage(
+            "Open an Arduino sketch first to install missing dependencies."
+          );
+          return;
+        }
+        const audit = await environmentSync.auditSketch(sketchDir);
+        if (audit.missingItems.length === 0) {
+          await vscode.window.showInformationMessage(
+            "All project environment items are already installed."
+          );
+          return;
+        }
+        await environmentSync.installMissingItems(audit, audit.missingItems);
+      }
+    )
+  );
   const languageServer = new ArduinoLanguageServer({
     storagePath,
     settings,
@@ -222,13 +289,30 @@ export async function activate(
     })
   );
 
-  // Track the active sketch folder so IntelliSense follows the edited .ino
+  // Track the active sketch folder so IntelliSense & environment sync follow the edited .ino
+  let lastAuditedSketchDir: string | null = null;
+  const triggerEnvironmentAudit = (sketchDir: string | null): void => {
+    if (!sketchDir || stateStore.getState().cli.status !== "ready") {
+      return;
+    }
+    if (lastAuditedSketchDir === sketchDir) {
+      return;
+    }
+    lastAuditedSketchDir = sketchDir;
+    environmentSync.checkAndNotify(sketchDir).catch((err) => {
+      outputChannel.appendLine(
+        `[Environment] Audit error: ${err instanceof Error ? err.message : String(err)}`
+      );
+    });
+  };
+
   const updateIntelliSenseSketch = (): void => {
     resolveActiveSketchDir({
       currentSketchDir: languageServer.getCurrentSketchDir(),
     })
       .then((sketchDir) => {
         languageServer.handleSketchChange(sketchDir);
+        triggerEnvironmentAudit(sketchDir);
       })
       .catch(() => {
         // Sketch resolution is best-effort; keep current state on failure.
@@ -239,6 +323,23 @@ export async function activate(
       updateIntelliSenseSketch();
     })
   );
+
+  // Watch sketch.yaml edits across workspace folders to re-audit immediately
+  if (typeof vscode.workspace.createFileSystemWatcher === "function") {
+    const sketchYamlWatcher =
+      vscode.workspace.createFileSystemWatcher("**/sketch.yaml");
+    const onSketchYamlChanged = (uri: vscode.Uri): void => {
+      const sketchDir = path.dirname(uri.fsPath);
+      lastAuditedSketchDir = null;
+      if (stateStore.getState().cli.status === "ready") {
+        environmentSync.checkAndNotify(sketchDir).catch(() => {});
+      }
+    };
+    sketchYamlWatcher.onDidCreate(onSketchYamlChanged);
+    sketchYamlWatcher.onDidChange(onSketchYamlChanged);
+    sketchYamlWatcher.onDidDelete(onSketchYamlChanged);
+    context.subscriptions.push(sketchYamlWatcher);
+  }
 
   // Compile and upload commands both report `ino/didCompleteBuild` to ALS
   registerCompileCommands(
@@ -422,6 +523,22 @@ export async function activate(
         await cliConfig.syncToCliDaemon(grpcClient);
         discovery.startWatching(grpcClient);
         stateStore.setCliState("ready");
+
+        // Audit active sketch's sketch.yaml once CLI is ready so missing items prompt immediately
+        resolveActiveSketchDir({
+          currentSketchDir: languageServer.getCurrentSketchDir(),
+        })
+          .then((sketchDir) => {
+            if (sketchDir) {
+              lastAuditedSketchDir = sketchDir;
+              return environmentSync.checkAndNotify(sketchDir);
+            }
+          })
+          .catch((envErr) => {
+            outputChannel.appendLine(
+              `[Environment] Startup audit error: ${envErr instanceof Error ? envErr.message : String(envErr)}`
+            );
+          });
 
         daemon.on("exit", async (code: number) => {
           try {

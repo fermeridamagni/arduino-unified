@@ -22,7 +22,8 @@ export type OperationKind =
   | "uninstalling-platform"
   | "installing-library"
   | "uninstalling-library"
-  | "updating-index";
+  | "updating-index"
+  | "syncing-environment";
 
 /**
  * Connection state of the Arduino Serial Monitor stream.
@@ -64,6 +65,19 @@ export interface LastBuildInfo {
 }
 
 /**
+ * Summary of the active project's environment sync status for Sidebar & AI.
+ */
+export interface EnvironmentSummaryState {
+  activeProfile?: string;
+  hasManifest: boolean;
+  manifestPath?: string;
+  missingCount: number;
+  sketchDir?: string;
+  summary?: string;
+  synced: boolean;
+}
+
+/**
  * Immutable snapshot of core extension runtime state.
  */
 export interface ExtensionState {
@@ -71,6 +85,7 @@ export interface ExtensionState {
     message?: string;
     status: CliStatus;
   };
+  environment?: EnvironmentSummaryState;
   languageServerRunning: boolean;
   lastBuild?: LastBuildInfo;
   operation: {
@@ -170,11 +185,29 @@ export class ExtensionStateStore implements vscode.Disposable {
   getState(): Readonly<ExtensionState> {
     return {
       cli: { ...this.state.cli },
+      environment: this.state.environment
+        ? { ...this.state.environment }
+        : undefined,
       languageServerRunning: this.state.languageServerRunning,
       lastBuild: this.state.lastBuild ? { ...this.state.lastBuild } : undefined,
       operation: { ...this.state.operation },
       serialMonitor: { ...this.state.serialMonitor },
     };
+  }
+
+  /**
+   * Updates the tracked project environment sync summary and context key.
+   */
+  setEnvironmentState(env: EnvironmentSummaryState | undefined): void {
+    this.state = {
+      ...this.state,
+      environment: env ? { ...env } : undefined,
+    };
+    this.setContextSafe(
+      "arduinoUnified.environmentHasMissing",
+      Boolean(env && env.missingCount > 0)
+    );
+    this.emitChange();
   }
 
   /**
