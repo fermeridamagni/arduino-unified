@@ -20,6 +20,7 @@ export interface LibraryInfo {
   author: string;
   availableVersions: string[];
   category: string;
+  examples?: string[];
   installed?: {
     version: string;
     installDir: string;
@@ -27,6 +28,7 @@ export interface LibraryInfo {
   maintainer: string;
   name: string;
   paragraph: string;
+  providesIncludes?: string[];
   sentence: string;
   types: string[];
   version: string;
@@ -434,11 +436,71 @@ export class LibraryManager implements vscode.Disposable {
   }
 
   /**
+   * Searches the library index for libraries that likely provide a given C/C++ header file
+   * (e.g., `DHT.h` or `Adafruit_NeoPixel.h`), prioritizing exact `providesIncludes` matches.
+   */
+  async findLibrariesForHeader(
+    headerName: string,
+    limit = 15
+  ): Promise<LibraryInfo[]> {
+    const cleanHeader = headerName.trim();
+    const stem = cleanHeader
+      .replace(/^.*\//, "")
+      .replace(/\.(h|hpp|hh|hxx)$/i, "");
+    const normalizedHeader = cleanHeader.toLowerCase();
+    const searchQuery = stem.replace(/[_-]+/g, " ").trim() || cleanHeader;
+
+    const results = await this.search(searchQuery, 40);
+    const ranked = [...results].sort((a, b) => {
+      const aExact = (a.providesIncludes ?? []).some(
+        (inc) => inc.toLowerCase() === normalizedHeader
+      );
+      const bExact = (b.providesIncludes ?? []).some(
+        (inc) => inc.toLowerCase() === normalizedHeader
+      );
+      if (aExact !== bExact) {
+        return aExact ? -1 : 1;
+      }
+      const aNameMatch = a.name.toLowerCase().includes(stem.toLowerCase());
+      const bNameMatch = b.name.toLowerCase().includes(stem.toLowerCase());
+      if (aNameMatch !== bNameMatch) {
+        return aNameMatch ? -1 : 1;
+      }
+      return 0;
+    });
+
+    return ranked.slice(0, limit);
+  }
+
+  /**
    * Parses a raw library object into a typed LibraryInfo.
    */
   private parseLibraryInfo(raw: Record<string, unknown>): LibraryInfo {
     const latest = (raw.latest ?? raw) as Record<string, unknown>;
     const release = (raw.release ?? {}) as Record<string, unknown>;
+    const rawAvailable = raw.availableVersions;
+    let availableVersions: string[] = [];
+    if (Array.isArray(rawAvailable)) {
+      availableVersions = rawAvailable.filter(
+        (v): v is string => typeof v === "string"
+      );
+    } else if (typeof release.version === "string" && release.version) {
+      availableVersions = [release.version];
+    }
+
+    const rawProvides =
+      latest.providesIncludes ??
+      latest.provides_includes ??
+      raw.providesIncludes ??
+      raw.provides_includes;
+    const providesIncludes = Array.isArray(rawProvides)
+      ? rawProvides.filter((v): v is string => typeof v === "string")
+      : [];
+
+    const rawExamples = raw.examples ?? latest.examples;
+    const examples = Array.isArray(rawExamples)
+      ? rawExamples.filter((v): v is string => typeof v === "string")
+      : [];
 
     return {
       name: (latest.name ?? raw.name ?? "") as string,
@@ -451,15 +513,15 @@ export class LibraryManager implements vscode.Disposable {
       category: (latest.category ?? "") as string,
       architectures: (latest.architectures ?? []) as string[],
       types: (latest.types ?? []) as string[],
+      providesIncludes,
+      examples,
       installed: raw.installedVersion
         ? {
             version: raw.installedVersion as string,
             installDir: (raw.installDir ?? "") as string,
           }
         : undefined,
-      availableVersions: ((raw.availableVersions ?? release.version)
-        ? [release.version as string]
-        : []) as string[],
+      availableVersions,
     };
   }
 }

@@ -71,6 +71,11 @@
         "title": "Arduino Unified: Select Port"
       },
       {
+        "command": "arduinoUnified.configureBoardOptions",
+        "title": "Arduino Unified: Configure Board Options",
+        "icon": "$(settings-gear)"
+      },
+      {
         "command": "arduinoUnified.newSketch",
         "title": "Arduino Unified: New Sketch",
         "icon": "$(new-file)"
@@ -323,6 +328,9 @@
         },
         {
           "command": "arduinoUnified.selectBoard"
+        },
+        {
+          "command": "arduinoUnified.configureBoardOptions"
         },
         {
           "command": "arduinoUnified.openSerialMonitor"

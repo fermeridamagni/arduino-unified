@@ -81,14 +81,18 @@ export async function activate(
   const discovery = new BoardDiscoveryService(outputChannel);
   context.subscriptions.push({ dispose: () => discovery.dispose() });
 
+  const configStore = new BoardConfigStore(context.globalState);
+  context.subscriptions.push(configStore);
+
   const boardSelector = new BoardSelector(
     outputChannel,
     discovery,
-    context.workspaceState
+    context.workspaceState,
+    grpcClient,
+    configStore,
+    stateStore
   );
   context.subscriptions.push(boardSelector);
-
-  const configStore = new BoardConfigStore(context.globalState);
 
   // ── Webview Provider & Core Services ──────────────────────
   const webviewProvider = new WebviewProvider(context);
@@ -273,9 +277,12 @@ export async function activate(
   context.subscriptions.push(
     boardSelector.onDidChangeSelection((selection) => {
       languageServer.handleSelectionChange(selection);
+    }),
+    configStore.onDidChangeConfig(() => {
+      languageServer.handleSelectionChange(boardSelector.getSelection());
     })
   );
-  registerCodeActions(context);
+  registerCodeActions(context, libraryManager, stateStore);
 
   // AI Features
   registerChatParticipant(

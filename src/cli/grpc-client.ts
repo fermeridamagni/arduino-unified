@@ -416,12 +416,25 @@ export class ArduinoGrpcClient extends EventEmitter {
 
   /**
    * Lists all known boards across all installed platforms.
+   * `BoardListAllRequest.search_args` is a repeated string field in board.proto.
    */
-  async boardListAll(searchArgs?: string): Promise<Record<string, unknown>> {
+  async boardListAll(
+    searchArgs?: string | string[],
+    includeHiddenBoards = false
+  ): Promise<Record<string, unknown>> {
     const instance = this.ensureInstance();
+    let normalizedSearchArgs: string[];
+    if (Array.isArray(searchArgs)) {
+      normalizedSearchArgs = searchArgs.filter(Boolean);
+    } else if (searchArgs) {
+      normalizedSearchArgs = [searchArgs];
+    } else {
+      normalizedSearchArgs = [];
+    }
     return this.unaryCall("boardListAll", {
       ...instance,
-      searchArgs: searchArgs ?? "",
+      searchArgs: normalizedSearchArgs,
+      includeHiddenBoards,
     });
   }
 
