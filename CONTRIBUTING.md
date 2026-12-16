@@ -60,8 +60,9 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may be repor
 
 ### Prerequisites
 
-- **Node.js** 18 or higher
-- **pnpm** 8 or higher (install via `npm install -g pnpm`)
+- **Node.js** 24 or higher (`engines.node: >=24.0.0`)
+- **pnpm** 11.25 or higher (package management & workspace lockfiles)
+- **Bun** (used by `esbuild.ts` bundling and fast mocked unit tests)
 - **VS Code** 1.107.0 or higher
 - **Git**
 
@@ -82,10 +83,11 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may be repor
    git remote add upstream https://github.com/fermeridamagni/arduino-unified.git
    ```
 
-4. **Install dependencies**:
+4. **Install root and webview dependencies**:
 
    ```bash
    pnpm install
+   cd webview && pnpm install && cd ..
    ```
 
 5. **Build the project**:
@@ -164,13 +166,14 @@ chore(deps): update @grpc/grpc-js to 1.14.3
 
 2. **Make your changes**
 
-3. **Run code quality checks**:
+3. **Run type-checking and code quality checks**:
 
    ```bash
+   pnpm run check-types
    pnpm run check
    ```
 
-4. **Auto-fix issues**:
+4. **Auto-fix formatting & lint issues**:
 
    ```bash
    pnpm run fix
@@ -179,6 +182,10 @@ chore(deps): update @grpc/grpc-js to 1.14.3
 5. **Run tests**:
 
    ```bash
+   # Fast mocked unit tests (Bun)
+   pnpm run test:bun
+
+   # Full VS Code Extension Host integration tests
    pnpm run test
    ```
 
@@ -206,7 +213,7 @@ chore(deps): update @grpc/grpc-js to 1.14.3
 
 ## 🎨 Coding Standards
 
-This project uses **[Ultracite](https://github.com/stackblitz/ultracite)**, a zero-config preset built on Biome for code quality enforcement.
+This project uses **[Ultracite](https://github.com/haydenbleasel/ultracite)**, a zero-config preset built on Biome for code quality enforcement.
 
 ### Quick Reference
 
@@ -249,17 +256,35 @@ Write code that is **accessible, performant, type-safe, and maintainable**.
 
 ```txt
 src/
-├── boards/          # Board discovery and selection
-├── cli/             # Arduino CLI and gRPC client
-├── commands/        # VS Code command handlers
-├── config/          # Configuration management
-├── debug/           # Debugging support
-├── libraries/       # Library management
-├── monitor/         # Serial monitor and plotter
-├── platforms/       # Platform (core) management
-├── sketches/        # Sketch management
-├── ai/              # AI chat participant and tools
+├── ai/              # @arduino chat participant, 14 LM tools, code actions, local MCP server
+├── analysis/        # ELF Flash/RAM symbol analyzer and build memory delta tracker
+├── boards/          # Board discovery, all-boards selector, FQBN config store, pinout parser
+├── cli/             # Arduino CLI daemon, downloader, gRPC client, and protobuf definitions
+├── commands/        # Compile, upload (including OTA), and LittleFS/SPIFFS filesystem uploader
+├── config/          # Settings accessors and arduino-cli.yaml config generator
+├── debug/           # Hardware debugging (cortex-debug) integration
+├── diagnostics/     # Environment & Connection Doctor and download cache cleaner
+├── environment/     # sketch.yaml profiles parser and cross-project environment sync
+├── format/          # clang-format document formatting provider
+├── language/        # Arduino Language Server + Clangd binary management and LSP client
+├── libraries/       # Library search, versioned install, ZIP/Git install, and dependency handling
+├── monitor/         # Serial monitor, Pro Serial Studio, uPlot plotter parser, crash decoder
+├── platforms/       # Board platform manager and curated Board Manager URL presets
+├── sketches/        # Sketch discovery, creation, archiving, and active-sketch resolution
+├── state/           # Centralized ExtensionStateStore, locks, and context keys
+├── tasks/           # Native VS Code `arduino` TaskProvider
+├── testing/         # AUnit / Unity serial Test Explorer runner
+├── toolchain/       # Cross-platform archive extraction and managed binary helpers
+├── views/           # Activity Bar sidebar TreeViews (Workspace, Actions, Examples, Devices)
+├── webview/         # Typed host↔webview protocol, state reducer, and WebviewProvider
 └── extension.ts     # Extension entry point
+
+webview/src/
+├── components/      # Shared React components (package manager)
+└── panels/          # Library Explorer, Platform Manager, Serial Studio, Serial Plotter,
+                     # Memory Analyzer, and Board Pinout Inspector
+
+test/                # Top-level unit and VS Code integration tests (+ mocks/vscode.mock.ts)
 ```
 
 ### Naming Conventions
@@ -298,10 +323,13 @@ async function compileSketch(options: CompileOptions): Promise<CompileResult> {
 ### Running Tests
 
 ```bash
-# Run all tests
+# Run fast mocked unit tests via Bun
+pnpm run test:bun
+
+# Run full VS Code Extension Host integration tests
 pnpm run test
 
-# Compile tests
+# Compile tests only
 pnpm run compile-tests
 
 # Watch mode
@@ -310,7 +338,7 @@ pnpm run watch-tests
 
 ### Writing Tests
 
-Tests are located in the `src/test/` directory and use Mocha as the test framework.
+Tests live in the top-level `test/` directory. Fast unit tests run under Bun using the VS Code mock preloaded by `bunfig.toml` (`test/mocks/vscode.mock.ts`), while full extension integration tests run via `@vscode/test-cli` and Mocha.
 
 Example test structure:
 
@@ -351,8 +379,8 @@ Aim for:
 
 ### Before Submitting
 
-1. ✅ Run `pnpm run check` and fix all issues
-2. ✅ Run `pnpm run test` and ensure all tests pass
+1. ✅ Run `pnpm run check-types` and `pnpm run check` and fix all issues
+2. ✅ Run `pnpm run test:bun` and `pnpm run test` and ensure all tests pass
 3. ✅ Update documentation if needed
 4. ✅ Add tests for new features
 5. ✅ Update CHANGELOG.md with your changes
@@ -421,13 +449,14 @@ A clear and concise description of what you expected to happen.
 If applicable, add screenshots to help explain your problem.
 
 **Environment:**
- - OS: [e.g., macOS 13.4, Windows 11, Ubuntu 22.04]
- - VS Code Version: [e.g., 1.85.0]
- - Extension Version: [e.g., 0.0.1]
- - Arduino CLI Version: [from extension output]
+ - OS: [e.g., macOS 15, Windows 11, Ubuntu 24.04]
+ - VS Code Version: [e.g., 1.107.0]
+ - Extension Version: [e.g., 1.2.0]
+ - Arduino CLI Version: [from Environment Doctor or extension output]
 
 **Logs**
 Include relevant logs from:
+- `Arduino Unified: Run Environment & Connection Doctor` (sanitized Markdown report)
 - Arduino Unified Output channel
 - VS Code Developer Console (Help > Toggle Developer Tools)
 

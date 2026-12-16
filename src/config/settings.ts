@@ -231,7 +231,14 @@ export function getSettingsSchema(): Record<string, unknown> {
     "arduinoUnified.compile.optimizeForDebug": {
       type: "boolean",
       default: false,
-      description: "Optimize compilation for debugging.",
+      description:
+        "Optimize compilation output for debugging (disables optimizations).",
+    },
+    "arduinoUnified.compile.saveBeforeCompile": {
+      type: "boolean",
+      default: true,
+      description:
+        "Automatically save modified sketch files before compiling. When disabled, unsaved buffers are passed directly to the compiler.",
     },
     "arduinoUnified.upload.verbose": {
       type: "boolean",
@@ -241,7 +248,7 @@ export function getSettingsSchema(): Record<string, unknown> {
     "arduinoUnified.upload.verify": {
       type: "boolean",
       default: false,
-      description: "Verify uploaded binary after upload.",
+      description: "Verify uploaded binary after upload completes.",
     },
     "arduinoUnified.upload.autoVerify": {
       type: "boolean",
@@ -252,14 +259,14 @@ export function getSettingsSchema(): Record<string, unknown> {
       type: "string",
       default: "",
       description:
-        "Path to Arduino sketchbook folder. Leave empty for default.",
+        "Path to Arduino sketchbook folder. Leave empty for default location.",
     },
     "arduinoUnified.boardManager.additionalUrls": {
       type: "array",
       items: { type: "string" },
       default: [],
       description:
-        "Additional board manager URLs for 3rd-party platforms (ESP32, STM32, etc.).",
+        "Additional board manager URLs for 3rd-party platforms (e.g., ESP32, STM32).",
     },
     "arduinoUnified.monitor.baudRate": {
       type: "number",
@@ -268,7 +275,7 @@ export function getSettingsSchema(): Record<string, unknown> {
         300, 1200, 2400, 4800, 9600, 19_200, 38_400, 57_600, 115_200, 230_400,
         460_800, 921_600,
       ],
-      description: "Default baud rate for serial monitor.",
+      description: "Default baud rate for the serial monitor.",
     },
     "arduinoUnified.monitor.lineEnding": {
       type: "string",
@@ -291,6 +298,80 @@ export function getSettingsSchema(): Record<string, unknown> {
       type: "boolean",
       default: false,
       description: "Show timestamps in serial monitor output.",
+    },
+    "arduinoUnified.formatter.path": {
+      type: "string",
+      default: "",
+      description: "Custom path to clang-format binary for code formatting.",
+    },
+    "arduinoUnified.languageServer.path": {
+      type: "string",
+      default: "",
+      description: "Custom path to arduino-language-server binary.",
+    },
+    "arduinoUnified.languageServer.version": {
+      type: "string",
+      default: "0.7.7",
+      description:
+        "Arduino Language Server version to auto-download when no custom path is set.",
+    },
+    "arduinoUnified.clangd.path": {
+      type: "string",
+      default: "",
+      description: "Custom path to clangd binary.",
+    },
+    "arduinoUnified.clangd.version": {
+      type: "string",
+      default: "14.0.0",
+      description:
+        "Clangd version to auto-download when no custom path is set.",
+    },
+    "arduinoUnified.languageServer.log": {
+      type: "boolean",
+      default: false,
+      description: "Enable verbose logging for arduino-language-server.",
+    },
+    "arduinoUnified.sketch.template": {
+      type: "string",
+      default:
+        "void setup() {\n  // put your setup code here, to run once:\n}\n\nvoid loop() {\n  // put your main code here, to run repeatedly:\n}\n",
+      description: "Template content for new Arduino sketches.",
+    },
+    "arduinoUnified.environment.autoCheck": {
+      type: "boolean",
+      default: true,
+      description:
+        "Automatically check sketch.yaml when opening or switching sketches and show a notification with one-click auto-install if any boards, libraries, URLs, or tools are missing.",
+    },
+    "arduinoUnified.environment.autoRecordDependencies": {
+      type: "string",
+      default: "prompt",
+      enum: ["prompt", "always", "never"],
+      enumDescriptions: [
+        "Ask whether to add newly installed libraries/platforms to sketch.yaml",
+        "Automatically keep sketch.yaml updated when installing libraries or platforms",
+        "Never modify sketch.yaml automatically",
+      ],
+      description:
+        "Keep sketch.yaml in sync when installing new libraries or board platforms.",
+    },
+    "arduinoUnified.mcp.enabled": {
+      type: "boolean",
+      default: true,
+      description:
+        "Run the localhost extension-managed MCP server for AI agents (Copilot Agent Mode, Claude Code, Cursor, Codex, Antigravity).",
+    },
+    "arduinoUnified.mcp.confirmHardwareActions": {
+      type: "boolean",
+      default: true,
+      description:
+        "Prompt for user confirmation before an external MCP client flashes firmware or installs project dependencies.",
+    },
+    "arduinoUnified.testing.timeoutMs": {
+      type: "number",
+      default: 30_000,
+      description:
+        "Maximum time (in milliseconds) to wait for AUnit/Unity serial test results after flashing.",
     },
   };
 }

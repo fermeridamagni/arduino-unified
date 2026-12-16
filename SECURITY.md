@@ -18,8 +18,6 @@ The Arduino Unified team takes security seriously. We appreciate your efforts to
 2. Click "Report a vulnerability"
 3. Fill out the vulnerability report form with as much detail as possible
 
-**Or send an email to:** [Your security contact email - to be added]
-
 ### 📋 What to Include in Your Report
 
 To help us understand and address the issue quickly, please include:
@@ -46,7 +44,7 @@ An attacker could craft a malicious board manager URL that executes code
 when the extension fetches and parses the JSON index.
 
 **Affected Versions**: 
-All versions up to and including 0.0.1
+All versions up to and including 1.2.0
 
 **Steps to Reproduce**:
 1. Open VS Code settings
@@ -72,14 +70,14 @@ allowed protocols (https only) and validate JSON structure.
 
 Only add board manager URLs from trusted sources:
 
-```json
+```jsonc
 {
   "arduinoUnified.boardManager.additionalUrls": [
     // Official ESP32 (Espressif)
-    "https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json",
+    "https://espressif.github.io/arduino-esp32/package_esp32_index.json",
     
-    // Official ESP8266
-    "http://arduino.esp8266.com/stable/package_esp8266com_index.json",
+    // Official ESP8266 Community
+    "https://arduino.esp8266.com/stable/package_esp8266com_index.json",
     
     // Official STM32
     "https://github.com/stm32duino/BoardManagerFiles/raw/main/package_stmicroelectronics_index.json"
@@ -104,33 +102,39 @@ If providing a custom Arduino CLI path:
 - The binary has not been tampered with
 - File permissions are appropriate (not world-writable)
 
-### Arduino CLI Security
+### Managed Toolchain Binaries
 
-The extension uses the official Arduino CLI binary. To verify its authenticity:
+The extension auto-downloads official binaries when custom paths are not configured:
 
-1. **Check the download source**: https://github.com/arduino/arduino-cli/releases
-2. **Verify checksums**: Compare SHA256 hash with official release
-3. **Use HTTPS**: The extension only downloads via HTTPS
+1. **Arduino CLI**: https://github.com/arduino/arduino-cli/releases
+2. **Arduino Language Server**: https://github.com/arduino/arduino-language-server/releases
+3. **Clangd**: https://github.com/clangd/clangd/releases
+
+All downloads occur exclusively over HTTPS.
 
 ### Network Security
 
 The extension communicates with:
-- **localhost only** - gRPC daemon runs on 127.0.0.1
-- **Arduino package servers** - For board/library indexes (HTTPS)
-- **GitHub Releases** - For downloading Arduino CLI (HTTPS)
+- **localhost only (`127.0.0.1`)** — `arduino-cli` gRPC daemon and the optional local MCP server bind strictly to loopback
+- **Arduino & configured package servers** — For board/library indexes (HTTPS)
+- **GitHub Releases** — For downloading managed toolchain binaries (`arduino-cli`, `arduino-language-server`, `clangd`) over HTTPS
 
-**No data is sent to 3rd-party servers** except:
-- Board manager index fetches (from configured URLs)
-- Library searches (via Arduino CLI to official index)
-- Arduino CLI downloads (from GitHub Releases)
+**No telemetry or user code is sent to third-party servers** by the extension itself (AI chat features use whichever model the user explicitly selects in VS Code).
+
+### Local MCP Server Security
+
+When `arduinoUnified.mcp.enabled` is enabled:
+- The HTTP MCP endpoint binds strictly to `127.0.0.1` on an ephemeral port (`http://127.0.0.1:<port>/mcp`)
+- Every request requires a per-session 192-bit random `Bearer` token generated at activation
+- Destructive or side-effecting hardware actions (uploading firmware, installing project dependencies) prompt for explicit user confirmation by default (`arduinoUnified.mcp.confirmHardwareActions: true`)
 
 ### Permissions
 
 The extension requires permissions to:
-- **File system access** - Read/write sketches, Arduino configuration
-- **Process spawning** - Launch Arduino CLI daemon, upload tools
-- **Network access** - Download Arduino CLI, fetch board/library indexes
-- **Serial port access** - Communicate with connected Arduino boards
+- **File system access** — Read/write sketches, `sketch.yaml`, Arduino configuration, and managed toolchain binaries
+- **Process spawning** — Launch `arduino-cli`, `arduino-language-server`, `clangd`, `clang-format`, and board toolchain tools (`nm`, `addr2line`, upload/filesystem tools)
+- **Network access** — Download managed toolchain binaries, fetch board/library indexes, and install libraries/platforms
+- **Serial port access** — Communicate with and reset connected Arduino boards
 
 ---
 
@@ -142,24 +146,27 @@ The extension requires permissions to:
 - **gRPC communication** is limited to localhost (no external access)
 - **Sketch compilation** runs in Arduino CLI's sandboxed environment
 
-### Input Validation
+### Input Validation & Diagnostics Privacy
 
 The extension validates:
 - ✅ Board manager URLs (protocol checks)
 - ✅ File paths (prevent directory traversal)
 - ✅ Serial port names (prevent command injection)
-- ✅ gRPC port numbers (valid range)
+- ✅ gRPC & local MCP server endpoints (loopback binding and auth token verification)
+- ✅ Environment Doctor reports redact the local home directory (`~`) before copying diagnostics to public issues
 
 ### Dependency Security
 
 Dependencies are:
 - Regularly updated to patch vulnerabilities
 - Scanned for known CVEs
-- Kept to a minimum (only 2 runtime dependencies)
+- Kept minimal (4 runtime dependencies)
 
 Current runtime dependencies:
-- `@grpc/grpc-js` - gRPC client (maintained by Google)
-- `@grpc/proto-loader` - Protocol buffer loader (maintained by Google)
+- `@grpc/grpc-js` — gRPC client (maintained by Google)
+- `@grpc/proto-loader` — Protocol buffer loader (maintained by Google)
+- `vscode-languageclient` — Official VS Code Language Server Protocol client (maintained by Microsoft)
+- `yaml` — YAML parser/serializer for `sketch.yaml` profiles
 
 ---
 
@@ -206,18 +213,18 @@ Both are from trusted, verified sources and are included in source form (`.proto
 
 **Risk Level**: Low (standard Arduino workflow)
 
-### 3. Third-Party Board Packages
+### 3. Third-Party Board Packages, ZIP/Git Libraries & `sketch.yaml` Sync
 
-**Nature**: Users can install 3rd-party board packages (ESP32, STM32, etc.) that include compilation tools.
+**Nature**: Users can install 3rd-party board packages (ESP32, STM32, etc.), install libraries from `.zip` files or Git URLs, or run one-click environment sync from a project's `sketch.yaml`.
 
 **Mitigation**:
-- Only used from user-configured board manager URLs
+- Only uses official presets or explicitly configured URLs
 - Arduino CLI handles package verification
-- Users must explicitly install packages
+- Environment sync prompts before installing missing dependencies from `sketch.yaml`
 
-**Risk Level**: Medium (depends on package source trustworthiness)
+**Risk Level**: Medium (depends on package/repository source trustworthiness)
 
-**Recommendation**: Only use board packages from official manufacturer sources.
+**Recommendation**: Only install board packages, `.zip`/Git libraries, and `sketch.yaml` environments from trusted sources.
 
 ---
 
@@ -245,7 +252,8 @@ When a security vulnerability is reported:
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.0.x   | :white_check_mark: |
+| 1.2.x   | :white_check_mark: |
+| < 1.2.0 | :x:                |
 
 Only the latest version receives security updates. Please update to the latest version to ensure you have the latest security patches.
 
@@ -271,8 +279,8 @@ We recognize and thank security researchers who have responsibly disclosed vulne
 
 If you have questions about this security policy or the security of Arduino Unified:
 
+- **GitHub Security Advisories**: [Report a vulnerability](https://github.com/fermeridamagni/arduino-unified/security/advisories/new)
 - **GitHub Discussions**: [Security topic](https://github.com/fermeridamagni/arduino-unified/discussions)
-- **Email**: [Security contact - to be added]
 
 ---
 
