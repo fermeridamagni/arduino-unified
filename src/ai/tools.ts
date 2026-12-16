@@ -1,5 +1,7 @@
 import * as vscode from "vscode";
+import type { MemoryBuildTracker } from "../analysis/memory-tracker";
 import type { BoardConfigStore } from "../boards/config-store";
+import type { BoardDiscoveryService } from "../boards/discovery";
 import { resolveBoardPinout } from "../boards/pinout-service";
 import type { BoardSelector } from "../boards/selector";
 import type { ArduinoGrpcClient } from "../cli/grpc-client";
@@ -7,6 +9,7 @@ import type { EnvironmentSyncService } from "../environment/environment-sync";
 import type { LibraryManager } from "../libraries/manager";
 import type { ArduinoSerialMonitor } from "../monitor/serial-monitor";
 import { resolveActiveSketchDir } from "../sketches/sketch-service";
+import type { ExtensionStateStore } from "../state/extension-state";
 import { collectWorkspaceDiagnostics } from "./mcp-server";
 
 function textResult(text: string): vscode.LanguageModelToolResult {
@@ -26,7 +29,10 @@ export function registerChatTools(
   libraryManager: LibraryManager,
   serialMonitor: ArduinoSerialMonitor,
   configStore?: BoardConfigStore,
-  environmentSync?: EnvironmentSyncService
+  environmentSync?: EnvironmentSyncService,
+  discovery?: BoardDiscoveryService,
+  stateStore?: ExtensionStateStore,
+  memoryTracker?: MemoryBuildTracker
 ): void {
   if (!vscode.lm?.registerTool) {
     return;
@@ -146,24 +152,74 @@ export function registerChatTools(
     })
   );
 
-  // Tool: arduino_select_board
+  // Tool: arduino_select_board (programmatic when fqbn provided, QuickPick fallback otherwise)
   context.subscriptions.push(
     vscode.lm.registerTool("arduino_select_board", {
-      async invoke(): Promise<vscode.LanguageModelToolResult> {
+      async invoke(
+        options: vscode.LanguageModelToolInvocationOptions<unknown>
+      ): Promise<vscode.LanguageModelToolResult> {
+        const input = options.input as
+          | { fqbn?: string; name?: string; port?: string }
+          | undefined;
         try {
-          await selector.showBoardPicker();
+          if (input?.fqbn?.trim()) {
+            const fqbn = input.fqbn.trim();
+            const boardName = input.name?.trim() || fqbn;
+            selector.selectBoard({ name: boardName, fqbn });
+            if (input.port?.trim()) {
+              const portAddress = input.port.trim();
+              const detected = discovery
+                ?.getDetectedPorts()
+                .find((p) => p.address === portAddress);
+              selector.selectPort(
+                detected ?? {
+                  address: portAddress,
+                  protocol: "serial",
+                  protocolLabel: "Serial Port",
+                  hardwareId: "",
+                  boards: [{ name: boardName, fqbn }],
+                  properties: {},
+                }
+              );
+            }
+          } else {
+            await selector.showBoardPicker();
+          }
           const selection = selector.getSelection();
           if (!selection.board) {
             return textResult("No board selected.");
           }
           return textResult(
-            `Selected board: ${selection.board.name} (${selection.fqbn})`
+            `Selected board: ${selection.board.name} (${selection.fqbn})${selection.portAddress ? ` on ${selection.portAddress}` : ""}`
           );
         } catch (error) {
           return textResult(
             `Board selection error: ${error instanceof Error ? error.message : String(error)}`
           );
         }
+      },
+    })
+  );
+
+  // Tool: arduino_list_ports
+  context.subscriptions.push(
+    vscode.lm.registerTool("arduino_list_ports", {
+      async invoke(): Promise<vscode.LanguageModelToolResult> {
+        const ports = discovery?.getDetectedPorts() ?? [];
+        if (ports.length === 0) {
+          return textResult("No connected ports detected.");
+        }
+        return textResult(
+          ports
+            .map((p) => {
+              const boards =
+                p.boards.length > 0
+                  ? p.boards.map((b) => `${b.name} (${b.fqbn})`).join(", ")
+                  : "Unknown board";
+              return `- ${p.address} [${p.protocolLabel || p.protocol}]: ${boards}`;
+            })
+            .join("\n")
+        );
       },
     })
   );
@@ -393,6 +449,39 @@ export function registerChatTools(
             .map((d) => `[${d.severity}] ${d.file}:${d.line}: ${d.message}`)
             .join("\n")
         );
+      },
+    })
+  );
+
+  // Tool: arduino_memory_usage
+  context.subscriptions.push(
+    vscode.lm.registerTool("arduino_memory_usage", {
+      async invoke(): Promise<vscode.LanguageModelToolResult> {
+        const lastBuild = stateStore?.getLastBuild();
+        if (!lastBuild) {
+          return textResult(
+            "No build recorded yet. Run arduino_compile first."
+          );
+        }
+        const snapshots = memoryTracker?.getLatestSnapshots() ?? [];
+        const sections =
+          snapshots.length > 0
+            ? snapshots
+            : (lastBuild.executableSectionsSize ?? []).map((s) => ({
+                name: s.name,
+                size: s.size,
+                maxSize: s.maxSize,
+                percent:
+                  s.maxSize > 0 ? Math.round((s.size / s.maxSize) * 100) : 0,
+              }));
+        const lines = [
+          `Target: ${lastBuild.fqbn}`,
+          `Success: ${lastBuild.success}`,
+          ...sections.map(
+            (s) => `- ${s.name}: ${s.size}/${s.maxSize} bytes (${s.percent}%)`
+          ),
+        ];
+        return textResult(lines.join("\n"));
       },
     })
   );

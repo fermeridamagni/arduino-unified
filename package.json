@@ -205,6 +205,11 @@
         "command": "arduinoUnified.copyMcpConfig",
         "title": "Arduino Unified: Copy Local MCP Server Config",
         "icon": "$(plug)"
+      },
+      {
+        "command": "arduinoUnified.configureAiAgents",
+        "title": "Arduino Unified: Configure AI Agents (MCP & Skills)",
+        "icon": "$(sparkle)"
       }
     ],
     "configuration": {
@@ -386,7 +391,7 @@
         "arduinoUnified.mcp.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Run the localhost extension-managed MCP server for AI agents (Copilot Agent Mode, Claude Code, Cursor, Codex, Antigravity)."
+          "description": "Run the extension-managed MCP server and persistent stdio bridge for AI agents (Claude Code, Cursor, Codex, Antigravity, Gemini CLI, Copilot)."
         },
         "arduinoUnified.mcp.confirmHardwareActions": {
           "type": "boolean",
@@ -556,6 +561,17 @@
         "isSticky": true
       }
     ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "arduinoUnified.mcpProvider",
+        "label": "Arduino Unified Hardware Loop"
+      }
+    ],
+    "chatSkills": [
+      {
+        "path": "./skills/arduino-unified/SKILL.md"
+      }
+    ],
     "languageModelTools": [
       {
         "name": "arduino_compile",
@@ -602,7 +618,31 @@
         "name": "arduino_select_board",
         "toolReferenceName": "arduino_select_board",
         "displayName": "Select Arduino Board",
-        "modelDescription": "Select the currently active Arduino board and port for compilation and upload.",
+        "modelDescription": "Select the currently active Arduino board and port for compilation and upload (programmatically when fqbn is given, or interactively via picker).",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "fqbn": {
+              "type": "string",
+              "description": "Optional FQBN to select programmatically (e.g., arduino:avr:uno)"
+            },
+            "name": {
+              "type": "string",
+              "description": "Optional display name for the selected board"
+            },
+            "port": {
+              "type": "string",
+              "description": "Optional port address (e.g., /dev/cu.usbmodem101 or COM3)"
+            }
+          }
+        }
+      },
+      {
+        "name": "arduino_list_ports",
+        "toolReferenceName": "arduino_list_ports",
+        "displayName": "List Connected Arduino Ports",
+        "modelDescription": "List currently connected USB, Serial, and Network ports along with any auto-detected Arduino boards.",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
@@ -744,6 +784,17 @@
         "toolReferenceName": "arduino_get_diagnostics",
         "displayName": "Get Arduino Diagnostics",
         "modelDescription": "Get active compiler and IntelliSense diagnostics across the workspace.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "arduino_memory_usage",
+        "toolReferenceName": "arduino_memory_usage",
+        "displayName": "Get Arduino Build Memory Usage",
+        "modelDescription": "Return Flash and RAM section sizes and build-over-build deltas from the latest Arduino sketch build.",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",

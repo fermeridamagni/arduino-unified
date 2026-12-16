@@ -70,6 +70,12 @@ const STATIC_ACTIONS: readonly ActionTreeItemNode[] = [
     icon: "debug-alt",
     command: "arduinoUnified.startDebug",
   },
+  {
+    id: "configureAiAgents",
+    label: "Configure AI Agents (MCP & Skills)",
+    icon: "sparkle",
+    command: "arduinoUnified.configureAiAgents",
+  },
 ];
 
 /**

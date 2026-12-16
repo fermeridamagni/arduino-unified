@@ -29,7 +29,7 @@
 - **🎛️ Full Board & FQBN Control** — Search all installed/installable boards (including CH340/CP2102 generic USB-UART boards) and edit FQBN options live
 - **📡 Pro Serial Studio, `uPlot` Plotter & Crash Decoder** — Terminal monitor, rich Serial Studio webview, high-speed `uPlot` charting, DTR/RTS reset, auto-reconnect, and live `addr2line` backtrace decoding
 - **🔬 Embedded Firmware Tooling** — ELF Flash/RAM Memory Analyzer, LittleFS/SPIFFS/FatFS filesystem uploader, and interactive `pins_arduino.h` Board Pinout Inspector
-- **🤖 AI-Powered Hardware Loop** — Multi-round `@arduino` Copilot Chat participant, 14 Language Model Tools, smart header-install quick fixes, and a bundled localhost **MCP Server** for external AI agents
+- **🤖 Multi-Agent AI Hardware Loop** — Portable `arduino-unified` Agent Skill (`SKILL.md`), persistent reload-resilient `stdio` MCP bridge (16 tools, 4 resources, 3 prompts), one-click multi-agent setup wizard for Claude Code, Cursor, Codex, Antigravity, Gemini CLI, and Copilot, plus `@arduino` chat and smart header-install quick fixes
 - **🧪 Native VS Code Workflows** — Built-in `arduino` `TaskProvider` (`tasks.json`), AUnit/Unity serial Test Explorer runner, and `cortex-debug` integration
 - **🩺 Environment & Connection Doctor** — Built-in diagnostics, conflict detection, and download cache cleaner
 
@@ -108,9 +108,9 @@ Ask questions and drive hardware iterations directly in GitHub Copilot Chat:
 - Active `.ino`/C++ file and workspace compiler/IntelliSense diagnostics
 - Installed libraries, `sketch.yaml` environment status, and last build memory usage
 
-#### 14 Language Model Tools
+#### 16 Language Model & MCP Tools
 
-Both `@arduino` and Copilot Agent Mode can invoke these registered tools:
+Both `@arduino`/Copilot Agent Mode and external MCP agents can invoke these tools:
 
 | Tool | Capability |
 | :--- | :--- |
@@ -118,7 +118,8 @@ Both `@arduino` and Copilot Agent Mode can invoke these registered tools:
 | `arduino_upload` | Flash the active sketch to the selected board |
 | `arduino_board_info` | Query FQBN, config options, parsed `pins_arduino.h` pinout, logic voltage, and warnings |
 | `arduino_list_boards` | List installed Arduino boards (optionally filtered by query) |
-| `arduino_select_board` | Select the active board and port |
+| `arduino_list_ports` | List live connected USB, Serial, and Network ports and auto-detected boards |
+| `arduino_select_board` | Select the active board and optional port (programmatically via FQBN or via picker) |
 | `arduino_set_board_config` | Set an FQBN config option (e.g. `cpu`, `PartitionScheme`, `CDCOnBoot`) |
 | `arduino_library_search` | Search the official Arduino library registry |
 | `arduino_install_library` | Install a library by name and optional pinned version |
@@ -127,14 +128,22 @@ Both `@arduino` and Copilot Agent Mode can invoke these registered tools:
 | `arduino_serial_write` | Send string commands to the connected board's serial port |
 | `arduino_reset_board` | Pulse DTR/RTS to hardware-reset the connected board |
 | `arduino_get_diagnostics` | Read active compiler and IntelliSense diagnostics across the workspace |
+| `arduino_memory_usage` | Inspect Flash/RAM section sizes and build-over-build deltas from the last build |
 | `arduino_sync_environment` | Audit `sketch.yaml` for missing dependencies and optionally auto-install them |
 
-#### 🔌 Bundled Localhost MCP Server
+#### 🔌 Multi-Agent Support: Persistent MCP Bridge & Portable Agent Skill
 
-Arduino Unified runs an optional localhost **Model Context Protocol (MCP)** server (`http://127.0.0.1:<port>/mcp`) secured with a per-session `Bearer` token and an opt-in confirmation prompt before flashing firmware or installing dependencies (`arduinoUnified.mcp.confirmHardwareActions`).
+Arduino Unified works across **Claude Code**, **Cursor**, **OpenAI Codex CLI**, **Antigravity**, **Gemini CLI**, **GitHub Copilot**, **Windsurf**, **Cline**, and **OpenCode**:
 
-- Automatically registers with VS Code's built-in MCP discovery API when supported
-- Run **`Arduino Unified: Copy Local MCP Server Config`** to connect external AI agents such as **Copilot Agent Mode**, **Claude Code**, **Cursor**, **Codex**, or **Antigravity** directly to your live Arduino toolchain and hardware loop
+- **One-Click Setup Wizard** — Run **`Arduino Unified: Configure AI Agents (MCP & Skills)`** (from the Command Palette or Quick Actions sidebar) to non-destructively configure MCP entries and install the portable `arduino-unified` Agent Skill for your chosen agents (workspace or global scope):
+  - **Claude Code**: `.mcp.json` / `~/.claude.json` + `.claude/skills/arduino-unified/`
+  - **Cursor**: `.cursor/mcp.json` / `~/.cursor/mcp.json` + `.cursor/skills/arduino-unified/`
+  - **OpenAI Codex CLI**: `.codex/config.toml` / `~/.codex/config.toml` + `.agents/skills/arduino-unified/`
+  - **VS Code / GitHub Copilot**: auto-registered natively via `mcpServerDefinitionProviders` + `chatSkills` (plus optional `.vscode/mcp.json` & `.github/skills/arduino-unified/`)
+  - **Antigravity / Gemini CLI**: `.gemini/settings.json` / `~/.gemini/settings.json` + `.agents/skills/arduino-unified/`
+- **Persistent Reload-Resilient `stdio` Bridge** — External agents connect through `~/.arduino-unified/mcp-bridge.js`, which discovers the live extension port and per-session Bearer token from `~/.arduino-unified/mcp-sessions.json` (`0600`). Agent connections automatically survive VS Code reloads and extension version upgrades without storing secrets in workspace files.
+- **Portable Agent Skill (`skills/arduino-unified/SKILL.md`)** — Follows the open `agentskills.io` standard and can also be installed directly from this repository via `npx skills add fermeridamagni/arduino-unified`.
+- **MCP Resources & Prompts** — Exposes 4 live resources (`arduino://board/active`, `arduino://environment`, `arduino://diagnostics`, `arduino://memory/last-build`) and 3 guided workflow prompts (`arduino_compile_and_fix`, `arduino_hardware_verify`, `arduino_sync_environment`), with opt-in confirmation prompts before flashing firmware or installing dependencies (`arduinoUnified.mcp.confirmHardwareActions`).
 
 #### 💡 Smart Code Actions
 

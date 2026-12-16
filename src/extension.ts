@@ -1,5 +1,10 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
+import {
+  ensureStableBridgeSynced,
+  formatGenericStdioSnippet,
+  runConfigureAiAgentsWizard,
+} from "./ai/agent-setup";
 import { registerChatParticipant } from "./ai/chat-participant";
 import { registerCodeActions } from "./ai/code-actions";
 import { ArduinoMcpServer } from "./ai/mcp-server";
@@ -486,18 +491,25 @@ export async function activate(
     libraryManager,
     serialMonitor,
     configStore,
-    environmentSync
+    environmentSync,
+    discovery,
+    stateStore,
+    memoryTracker
   );
 
   const mcpServer = new ArduinoMcpServer({
     boardSelector,
     client: grpcClient,
     configStore,
+    discovery,
     environmentSync,
     libraryManager,
+    memoryTracker,
     outputChannel,
     serialMonitor,
     stateStore,
+    workspaceFoldersProvider: () =>
+      (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
   });
   context.subscriptions.push(mcpServer);
 
@@ -505,16 +517,19 @@ export async function activate(
     .getConfiguration("arduinoUnified")
     .get<boolean>("mcp.enabled", true);
   if (mcpEnabled) {
-    mcpServer
-      .start()
-      .then(() => {
-        mcpServer.registerWithVsCode(context);
-      })
-      .catch((err) => {
-        outputChannel.appendLine(
-          `[MCP] Failed to start local MCP server: ${err instanceof Error ? err.message : String(err)}`
-        );
-      });
+    try {
+      ensureStableBridgeSynced(context.extensionPath);
+    } catch (bridgeErr) {
+      outputChannel.appendLine(
+        `[MCP] Warning: failed to sync stdio bridge script: ${bridgeErr instanceof Error ? bridgeErr.message : String(bridgeErr)}`
+      );
+    }
+    mcpServer.registerWithVsCode(context);
+    mcpServer.start().catch((err) => {
+      outputChannel.appendLine(
+        `[MCP] Failed to start local MCP server: ${err instanceof Error ? err.message : String(err)}`
+      );
+    });
   }
 
   context.subscriptions.push(
@@ -530,11 +545,50 @@ export async function activate(
       }
     ),
     vscode.commands.registerCommand(
+      "arduinoUnified.configureAiAgents",
+      async () => {
+        await runConfigureAiAgentsWizard(context, outputChannel);
+      }
+    ),
+    vscode.commands.registerCommand(
       "arduinoUnified.copyMcpConfig",
       async () => {
         if (!mcpServer.getPort()) {
           await mcpServer.start();
         }
+        const mode = await vscode.window.showQuickPick(
+          [
+            {
+              label: "$(plug) Persistent stdio Bridge (Recommended)",
+              description:
+                "Survives VS Code reloads and extension updates (Claude Code, Cursor, Codex, Antigravity)",
+              kindId: "stdio" as const,
+            },
+            {
+              label: "$(globe) Current Session HTTP Endpoint",
+              description: `Ephemeral localhost URL (${mcpServer.getEndpointUrl()}) with Bearer token`,
+              kindId: "http" as const,
+            },
+          ],
+          {
+            placeHolder: "Select MCP config format to copy to clipboard",
+          }
+        );
+
+        if (!mode) {
+          return;
+        }
+
+        if (mode.kindId === "stdio") {
+          const bridgePath = ensureStableBridgeSynced(context.extensionPath);
+          const snippet = formatGenericStdioSnippet(bridgePath);
+          await vscode.env.clipboard?.writeText(snippet);
+          await vscode.window.showInformationMessage(
+            `Copied persistent Arduino Unified stdio MCP config (${bridgePath}) to clipboard.`
+          );
+          return;
+        }
+
         const snippet = JSON.stringify(
           {
             "arduino-unified": {
@@ -549,7 +603,7 @@ export async function activate(
         );
         await vscode.env.clipboard?.writeText(snippet);
         await vscode.window.showInformationMessage(
-          `Copied Arduino Unified MCP config (${mcpServer.getEndpointUrl()}) to clipboard.`
+          `Copied Arduino Unified HTTP MCP config (${mcpServer.getEndpointUrl()}) to clipboard.`
         );
       }
     )

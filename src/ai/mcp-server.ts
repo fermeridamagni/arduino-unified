@@ -1,7 +1,9 @@
 import * as crypto from "node:crypto";
 import * as http from "node:http";
 import * as vscode from "vscode";
+import type { MemoryBuildTracker } from "../analysis/memory-tracker";
 import type { BoardConfigStore } from "../boards/config-store";
+import type { BoardDiscoveryService } from "../boards/discovery";
 import { resolveBoardPinout } from "../boards/pinout-service";
 import type { BoardSelector } from "../boards/selector";
 import type { ArduinoGrpcClient } from "../cli/grpc-client";
@@ -10,132 +12,36 @@ import type { LibraryManager } from "../libraries/manager";
 import type { ArduinoSerialMonitor } from "../monitor/serial-monitor";
 import { resolveActiveSketchDir } from "../sketches/sketch-service";
 import type { ExtensionStateStore } from "../state/extension-state";
+import {
+  buildMcpPromptResult,
+  MCP_PROMPTS,
+  MCP_PROTOCOL_VERSION,
+  MCP_RESOURCES,
+  MCP_SERVER_NAME,
+  MCP_SERVER_VERSION,
+  MCP_TOOLS,
+} from "./mcp-catalog";
+import {
+  registerMcpSession,
+  unregisterMcpSession,
+} from "./mcp-session-registry";
 
-export interface McpToolDefinition {
-  description: string;
-  inputSchema: Record<string, unknown>;
-  name: string;
-}
+export type { McpToolDefinition } from "./mcp-catalog";
 
 export interface ArduinoMcpDependencies {
   boardSelector: BoardSelector;
   client: ArduinoGrpcClient;
   configStore: BoardConfigStore;
+  discovery?: BoardDiscoveryService;
   environmentSync?: EnvironmentSyncService;
   libraryManager: LibraryManager;
+  memoryTracker?: MemoryBuildTracker;
   outputChannel: vscode.OutputChannel;
+  registryPath?: string;
   serialMonitor: ArduinoSerialMonitor;
   stateStore: ExtensionStateStore;
+  workspaceFoldersProvider?: () => string[];
 }
-
-const MCP_TOOLS: readonly McpToolDefinition[] = [
-  {
-    name: "arduino_compile",
-    description:
-      "Compile the active Arduino sketch and return compiler errors, warnings, and Flash/RAM memory usage.",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "arduino_upload",
-    description:
-      "Upload the active Arduino sketch to the connected target board (prompts user confirmation if safety gate is enabled).",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "arduino_board_info",
-    description:
-      "Get the selected board's FQBN, config options, parsed variant pins (pins_arduino.h), logic voltage, and safety warnings.",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "arduino_list_boards",
-    description: "List installed Arduino boards optionally filtered by query.",
-    inputSchema: {
-      type: "object",
-      properties: { query: { type: "string" } },
-    },
-  },
-  {
-    name: "arduino_set_board_config",
-    description:
-      "Set a board FQBN configuration option (e.g., cpu=atmega328old, PartitionScheme=huge_app, CDCOnBoot=cdc).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        option: { type: "string" },
-        value: { type: "string" },
-      },
-      required: ["option", "value"],
-    },
-  },
-  {
-    name: "arduino_library_search",
-    description: "Search the official Arduino library registry.",
-    inputSchema: {
-      type: "object",
-      properties: { query: { type: "string" } },
-      required: ["query"],
-    },
-  },
-  {
-    name: "arduino_install_library",
-    description: "Install an Arduino library by name and optional version.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        name: { type: "string" },
-        version: { type: "string" },
-      },
-      required: ["name"],
-    },
-  },
-  {
-    name: "arduino_serial_read",
-    description: "Read recent buffered Serial Monitor output lines.",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "arduino_serial_capture",
-    description:
-      "Capture live Serial Monitor lines for up to timeoutMs milliseconds or maxLines lines.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        timeoutMs: { type: "number" },
-        maxLines: { type: "number" },
-      },
-    },
-  },
-  {
-    name: "arduino_serial_write",
-    description: "Send a string command to the connected board's serial port.",
-    inputSchema: {
-      type: "object",
-      properties: { data: { type: "string" } },
-      required: ["data"],
-    },
-  },
-  {
-    name: "arduino_reset_board",
-    description: "Hardware-reset the connected board via DTR/RTS pulse.",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "arduino_get_diagnostics",
-    description:
-      "Return current Arduino compiler and IntelliSense diagnostics across the workspace.",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "arduino_sync_environment",
-    description:
-      "Audit the active sketch's sketch.yaml environment for missing boards, URLs, or libraries, and optionally auto-install them.",
-    inputSchema: {
-      type: "object",
-      properties: { autoInstall: { type: "boolean" } },
-    },
-  },
-];
 
 interface JsonRpcRequest {
   id?: number | string | null;
@@ -144,18 +50,25 @@ interface JsonRpcRequest {
   params?: Record<string, unknown>;
 }
 
+interface ToolExecutionResult {
+  isError?: boolean;
+  text: string;
+}
+
 /**
  * Extension-managed localhost MCP Server bridging external AI agents
- * (Copilot Agent Mode, Claude Code, Cursor, Codex, Antigravity) directly to
- * Arduino Unified's live gRPC daemon, serial monitor, pinout inspector, and
- * environment sync engine.
+ * (Copilot Agent Mode, Claude Code, Cursor, Codex, Antigravity, Gemini CLI)
+ * directly to Arduino Unified's live gRPC daemon, serial monitor, pinout inspector,
+ * memory tracker, and environment sync engine.
  *
- * Security: binds strictly to `127.0.0.1` with a per-session Bearer token and
- * prompts before destructive hardware operations.
+ * Security: binds strictly to `127.0.0.1` with a per-session Bearer token,
+ * publishes live port/token metadata to `~/.arduino-unified/mcp-sessions.json` (`0600`)
+ * for the reload-resilient stdio bridge, and prompts before destructive hardware actions.
  */
 export class ArduinoMcpServer implements vscode.Disposable {
   private readonly deps: ArduinoMcpDependencies;
   private readonly authToken: string;
+  private readonly onDidChangeDefinitions = new vscode.EventEmitter<void>();
   private server: http.Server | null = null;
   private port = 0;
 
@@ -204,6 +117,8 @@ export class ArduinoMcpServer implements vscode.Disposable {
         if (addr && typeof addr === "object") {
           this.port = addr.port;
           this.server = srv;
+          this.publishSessionRecord();
+          this.onDidChangeDefinitions.fire();
           this.deps.outputChannel.appendLine(
             `[MCP] Arduino Unified MCP server listening on http://127.0.0.1:${this.port}/mcp`
           );
@@ -224,6 +139,7 @@ export class ArduinoMcpServer implements vscode.Disposable {
       registerMcpServerDefinitionProvider?: (
         id: string,
         provider: {
+          onDidChangeMcpServerDefinitions?: vscode.Event<void>;
           provideMcpServerDefinitions: () => unknown[];
         }
       ) => vscode.Disposable;
@@ -250,6 +166,7 @@ export class ArduinoMcpServer implements vscode.Disposable {
     const disposable = lmApi.registerMcpServerDefinitionProvider(
       "arduinoUnified.mcpProvider",
       {
+        onDidChangeMcpServerDefinitions: this.onDidChangeDefinitions.event,
         provideMcpServerDefinitions: () => {
           if (!this.port) {
             return [];
@@ -259,7 +176,7 @@ export class ArduinoMcpServer implements vscode.Disposable {
               "Arduino Unified Hardware Loop",
               vscode.Uri.parse(this.getEndpointUrl()),
               { Authorization: `Bearer ${this.authToken}` },
-              "2.0.0"
+              MCP_SERVER_VERSION
             ),
           ];
         },
@@ -270,11 +187,17 @@ export class ArduinoMcpServer implements vscode.Disposable {
 
   /**
    * Handles a JSON-RPC 2.0 MCP message directly (used by HTTP server and unit tests).
+   * Returns `null` for JSON-RPC notifications (no `id`) per MCP 2025-03-26 spec.
    */
   async handleRpcMessage(
     msg: JsonRpcRequest
-  ): Promise<Record<string, unknown>> {
-    const id = msg.id ?? null;
+  ): Promise<Record<string, unknown> | null> {
+    // JSON-RPC 2.0 notifications omit `id` and must not return an error response
+    if (msg.id === undefined) {
+      return null;
+    }
+
+    const id = msg.id;
 
     switch (msg.method) {
       case "initialize":
@@ -282,10 +205,20 @@ export class ArduinoMcpServer implements vscode.Disposable {
           jsonrpc: "2.0",
           id,
           result: {
-            protocolVersion: "2025-03-26",
-            capabilities: { tools: {}, resources: {} },
-            serverInfo: { name: "arduino-unified", version: "2.0.0" },
+            protocolVersion: MCP_PROTOCOL_VERSION,
+            capabilities: { tools: {}, resources: {}, prompts: {} },
+            serverInfo: {
+              name: MCP_SERVER_NAME,
+              version: MCP_SERVER_VERSION,
+            },
           },
+        };
+
+      case "ping":
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {},
         };
 
       case "tools/list":
@@ -298,12 +231,13 @@ export class ArduinoMcpServer implements vscode.Disposable {
       case "tools/call": {
         const toolName = String(msg.params?.name ?? "");
         const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
-        const text = await this.executeTool(toolName, args);
+        const outcome = await this.executeToolStructured(toolName, args);
         return {
           jsonrpc: "2.0",
           id,
           result: {
-            content: [{ type: "text", text }],
+            content: [{ type: "text", text: outcome.text }],
+            ...(outcome.isError ? { isError: true } : {}),
           },
         };
       }
@@ -312,25 +246,7 @@ export class ArduinoMcpServer implements vscode.Disposable {
         return {
           jsonrpc: "2.0",
           id,
-          result: {
-            resources: [
-              {
-                uri: "arduino://board/active",
-                name: "Active Arduino Board & Pinout",
-                mimeType: "application/json",
-              },
-              {
-                uri: "arduino://environment",
-                name: "Active Project Environment (sketch.yaml)",
-                mimeType: "application/json",
-              },
-              {
-                uri: "arduino://diagnostics",
-                name: "Current Arduino Diagnostics",
-                mimeType: "application/json",
-              },
-            ],
-          },
+          result: { resources: MCP_RESOURCES },
         };
 
       case "resources/read": {
@@ -345,12 +261,87 @@ export class ArduinoMcpServer implements vscode.Disposable {
         };
       }
 
+      case "prompts/list":
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: { prompts: MCP_PROMPTS },
+        };
+
+      case "prompts/get": {
+        const promptName = String(msg.params?.name ?? "");
+        const promptArgs = (msg.params?.arguments ?? {}) as Record<
+          string,
+          unknown
+        >;
+        const promptResult = buildMcpPromptResult(promptName, promptArgs);
+        if (!promptResult) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32_602,
+              message: `Unknown prompt: ${promptName}`,
+            },
+          };
+        }
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: promptResult,
+        };
+      }
+
       default:
         return {
           jsonrpc: "2.0",
           id,
           error: { code: -32_601, message: `Method not found: ${msg.method}` },
         };
+    }
+  }
+
+  private getWorkspaceFolders(): string[] {
+    if (this.deps.workspaceFoldersProvider) {
+      return this.deps.workspaceFoldersProvider();
+    }
+    return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+  }
+
+  private publishSessionRecord(): void {
+    if (this.port <= 0) {
+      return;
+    }
+    try {
+      registerMcpSession(
+        {
+          pid: process.pid,
+          port: this.port,
+          token: this.authToken,
+          url: this.getEndpointUrl(),
+          workspaceFolders: this.getWorkspaceFolders(),
+          updatedAt: Date.now(),
+          version: MCP_SERVER_VERSION,
+        },
+        { registryPath: this.deps.registryPath }
+      );
+    } catch (err) {
+      this.deps.outputChannel.appendLine(
+        `[MCP] Warning: failed to update local session registry: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  private removeSessionRecord(portToRemove: number): void {
+    if (portToRemove <= 0) {
+      return;
+    }
+    try {
+      unregisterMcpSession(process.pid, portToRemove, {
+        registryPath: this.deps.registryPath,
+      });
+    } catch {
+      // Best-effort cleanup on shutdown
     }
   }
 
@@ -377,8 +368,30 @@ export class ArduinoMcpServer implements vscode.Disposable {
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
     const bodyText = Buffer.concat(chunks).toString("utf8");
-    const rpc = JSON.parse(bodyText) as JsonRpcRequest;
+
+    let rpc: JsonRpcRequest;
+    try {
+      rpc = JSON.parse(bodyText) as JsonRpcRequest;
+    } catch {
+      res.statusCode = 400;
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32_700, message: "Parse error: invalid JSON" },
+        })
+      );
+      return;
+    }
+
     const response = await this.handleRpcMessage(rpc);
+    if (response === null) {
+      // MCP Streamable HTTP 2025-03-26: notifications return 202 Accepted with empty body
+      res.statusCode = 202;
+      res.end();
+      return;
+    }
 
     res.statusCode = 200;
     res.setHeader("Content-Type", "application/json");
@@ -398,6 +411,38 @@ export class ArduinoMcpServer implements vscode.Disposable {
       "Deny"
     );
     return choice === "Allow";
+  }
+
+  private buildMemoryUsagePayload(): Record<string, unknown> {
+    const lastBuild = this.deps.stateStore.getLastBuild();
+    const snapshots = this.deps.memoryTracker?.getLatestSnapshots() ?? [];
+
+    if (!lastBuild) {
+      return {
+        hasBuild: false,
+        message: "No build recorded yet. Run arduino_compile first.",
+      };
+    }
+
+    const sections =
+      snapshots.length > 0
+        ? snapshots
+        : (lastBuild.executableSectionsSize ?? []).map((sec) => ({
+            name: sec.name,
+            size: sec.size,
+            maxSize: sec.maxSize,
+            percent:
+              sec.maxSize > 0 ? Math.round((sec.size / sec.maxSize) * 100) : 0,
+          }));
+
+    return {
+      hasBuild: true,
+      fqbn: lastBuild.fqbn,
+      sketchDir: lastBuild.sketchDir,
+      success: lastBuild.success,
+      timestamp: lastBuild.timestamp,
+      sections,
+    };
   }
 
   private async readResource(uri: string): Promise<string> {
@@ -422,6 +467,9 @@ export class ArduinoMcpServer implements vscode.Disposable {
     }
     if (uri === "arduino://diagnostics") {
       return JSON.stringify(collectWorkspaceDiagnostics(), null, 2);
+    }
+    if (uri === "arduino://memory/last-build") {
+      return JSON.stringify(this.buildMemoryUsagePayload(), null, 2);
     }
     return JSON.stringify({ error: `Unknown resource: ${uri}` });
   }
@@ -478,6 +526,57 @@ export class ArduinoMcpServer implements vscode.Disposable {
     );
   }
 
+  private async executeSelectBoardTool(
+    args: Record<string, unknown>
+  ): Promise<string> {
+    const fqbn = typeof args.fqbn === "string" ? args.fqbn.trim() : "";
+    if (!fqbn) {
+      throw new Error("Missing required parameter: fqbn");
+    }
+
+    let boardName = typeof args.name === "string" ? args.name.trim() : "";
+    if (!boardName) {
+      try {
+        const installed =
+          await this.deps.boardSelector.listAllInstalledBoards(fqbn);
+        const exact = installed.find((item) => item.fqbn === fqbn);
+        boardName = exact?.name ?? fqbn;
+      } catch {
+        boardName = fqbn;
+      }
+    }
+
+    this.deps.boardSelector.selectBoard({ name: boardName, fqbn });
+
+    const portAddress = typeof args.port === "string" ? args.port.trim() : "";
+    if (portAddress) {
+      const detectedPorts = this.deps.discovery?.getDetectedPorts() ?? [];
+      const matched = detectedPorts.find((p) => p.address === portAddress);
+      this.deps.boardSelector.selectPort(
+        matched ?? {
+          address: portAddress,
+          protocol: "serial",
+          protocolLabel: "Serial Port",
+          hardwareId: "",
+          boards: [{ name: boardName, fqbn }],
+          properties: {},
+        }
+      );
+    }
+
+    const selection = this.deps.boardSelector.getSelection();
+    return JSON.stringify(
+      {
+        selected: true,
+        board: selection.board?.name ?? boardName,
+        fqbn: this.deps.configStore.getFqbnWithOptions(selection.fqbn || fqbn),
+        port: selection.portAddress || "Not connected",
+      },
+      null,
+      2
+    );
+  }
+
   private readonly toolHandlers: Record<
     string,
     (args: Record<string, unknown>) => Promise<string>
@@ -505,6 +604,20 @@ export class ArduinoMcpServer implements vscode.Disposable {
         await this.deps.boardSelector.listAllInstalledBoards(query);
       return JSON.stringify(boards.slice(0, 50), null, 2);
     },
+    arduino_list_ports: async () => {
+      const ports = this.deps.discovery?.getDetectedPorts() ?? [];
+      return JSON.stringify(
+        ports.map((p) => ({
+          address: p.address,
+          protocol: p.protocol,
+          protocolLabel: p.protocolLabel,
+          boards: p.boards,
+        })),
+        null,
+        2
+      );
+    },
+    arduino_select_board: (args) => this.executeSelectBoardTool(args),
     arduino_set_board_config: async (args) => {
       const sel = this.deps.boardSelector.getSelection();
       if (!sel.fqbn) {
@@ -557,26 +670,48 @@ export class ArduinoMcpServer implements vscode.Disposable {
     },
     arduino_get_diagnostics: async () =>
       JSON.stringify(collectWorkspaceDiagnostics(), null, 2),
+    arduino_memory_usage: async () =>
+      JSON.stringify(this.buildMemoryUsagePayload(), null, 2),
     arduino_sync_environment: (args) => this.executeSyncEnvironmentTool(args),
   };
+
+  private async executeToolStructured(
+    toolName: string,
+    args: Record<string, unknown>
+  ): Promise<ToolExecutionResult> {
+    const handler = this.toolHandlers[toolName];
+    if (!handler) {
+      return { text: `Unknown tool: ${toolName}`, isError: true };
+    }
+    try {
+      const text = await handler(args);
+      return { text };
+    } catch (error) {
+      return {
+        text: error instanceof Error ? error.message : String(error),
+        isError: true,
+      };
+    }
+  }
 
   async executeTool(
     toolName: string,
     args: Record<string, unknown>
   ): Promise<string> {
-    const handler = this.toolHandlers[toolName];
-    if (!handler) {
-      return `Unknown tool: ${toolName}`;
-    }
-    return handler(args);
+    const outcome = await this.executeToolStructured(toolName, args);
+    return outcome.text;
   }
 
   dispose(): void {
+    const prevPort = this.port;
     if (this.server) {
       this.server.close();
       this.server = null;
       this.port = 0;
     }
+    this.removeSessionRecord(prevPort);
+    this.onDidChangeDefinitions.fire();
+    this.onDidChangeDefinitions.dispose();
   }
 }
 

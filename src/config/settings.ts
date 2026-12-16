@@ -359,7 +359,7 @@ export function getSettingsSchema(): Record<string, unknown> {
       type: "boolean",
       default: true,
       description:
-        "Run the localhost extension-managed MCP server for AI agents (Copilot Agent Mode, Claude Code, Cursor, Codex, Antigravity).",
+        "Run the extension-managed MCP server and persistent stdio bridge for AI agents (Claude Code, Cursor, Codex, Antigravity, Gemini CLI, Copilot).",
     },
     "arduinoUnified.mcp.confirmHardwareActions": {
       type: "boolean",
