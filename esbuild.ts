@@ -72,7 +72,7 @@ async function copyDirAsync(src: string, dest: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const ctx = await esbuild.context({
+  const extensionCtx = await esbuild.context({
     entryPoints: ["src/extension.ts"],
     bundle: true,
     format: "cjs",
@@ -86,11 +86,28 @@ async function main(): Promise<void> {
     plugins: [copyProtoPlugin, esbuildProblemMatcherPlugin],
   });
 
+  // Standalone stdio-to-HTTP MCP bridge with zero VS Code dependency so external
+  // AI coding agents (Claude Code, Cursor, Codex, Antigravity, Gemini CLI) can
+  // connect persistently across VS Code reloads.
+  const bridgeCtx = await esbuild.context({
+    entryPoints: ["src/ai/mcp-stdio-bridge.ts"],
+    bundle: true,
+    format: "cjs",
+    minify: production,
+    sourcemap: !production,
+    sourcesContent: false,
+    platform: "node",
+    outfile: "dist/mcp-bridge.js",
+    banner: { js: "#!/usr/bin/env node" },
+    logLevel: "silent",
+    plugins: [esbuildProblemMatcherPlugin],
+  });
+
   if (watch) {
-    await ctx.watch();
+    await Promise.all([extensionCtx.watch(), bridgeCtx.watch()]);
   } else {
-    await ctx.rebuild();
-    await ctx.dispose();
+    await Promise.all([extensionCtx.rebuild(), bridgeCtx.rebuild()]);
+    await Promise.all([extensionCtx.dispose(), bridgeCtx.dispose()]);
   }
 }
 

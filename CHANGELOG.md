@@ -1,5 +1,20 @@
 # Changelog
 
+All notable changes to the "arduino-unified" extension are documented in this file.
+
+## [Unreleased]
+
+### Features
+- **Board Picker, FQBN Configuration & Smart Library Quick Fix** (`14c805a`): Upgraded board picker to list all installed and installable boards (`boardListAll` / `boardSearch`), added interactive `Configure Board Options` (`cpu`, `PartitionScheme`, `CDCOnBoot`, etc.) synced live to IntelliSense, and fixed missing-header diagnostics to offer one-click library search & install.
+- **Hardened Compile & Upload Pipeline** (`ec39620`): Added concurrency locking, task cancellation, unsaved buffer compilation (`arduinoUnified.compile.saveBeforeCompile` via gRPC `source_override`), structured compiler diagnostics, and interactive OTA/user-field upload authentication.
+- **`sketch.yaml` Profiles & Cross-Project Environment Sync** (`977e846`): Added `sketch.yaml` build profile switching, environment snapshotting, automatic missing-dependency audits with one-click auto-install notifications, and `autoRecordDependencies` syncing.
+- **Activity Bar Sidebar & Examples Explorer** (`d394a2e`): Added the dedicated **Arduino Unified** Activity Bar container with 4 native tree views (*Workspace & Target*, *Quick Actions*, *Examples*, and *Connected Devices*) and safe copy-to-sketch example workflows.
+- **Package Manager Power-Up & Environment Doctor** (`522bcde`): Added version selector dropdowns, Update All, `.zip`/Git URL library installs, insert `#include`, curated one-click Board Manager URL presets (ESP32, ESP8266, RP2040, STM32, Teensy, MCUdude MiniCore, Seeed, Adafruit), `Run Environment & Connection Doctor`, and `Clean Download Cache`.
+- **Pro Serial Studio, `uPlot` Serial Plotter & Crash Decoder** (`fc493f0`): Overhauled Serial Plotter onto `uPlot` with `label:value` multi-channel parsing, added Pro Serial Studio webview with auto-reconnect and DTR/RTS board reset, and added live `addr2line` crash/backtrace decoding for ESP32, ESP8266, and ARM Cortex-M.
+- **ELF Flash/RAM Memory Analyzer & Filesystem Uploader** (`6ec13c5`): Added symbol/component-level ELF Memory Analyzer with build-to-build delta tracking and LittleFS/SPIFFS/FatFS filesystem image uploader.
+- **Board Pinout Inspector, Upgraded `@arduino` AI & Bundled MCP Server** (`a6277f4`): Added interactive `pins_arduino.h` Board Pinout Inspector, upgraded `@arduino` with multi-round tool calling (14 LM tools) and user-selected models, and added a localhost Bearer-authenticated MCP server with hardware action confirmation gates.
+- **Native Arduino TaskProvider & Serial Test Explorer** (`0666fe6`): Added native `type: "arduino"` tasks for `tasks.json` (`compile`, `upload`, `exportBinary`, `uploadFilesystem`) and AUnit/Unity serial hardware test discovery and execution in VS Code's Testing sidebar.
+
 ## v1.2.0 - 2026-12-14
 
 Compared to `v1.1.2`
@@ -81,12 +96,6 @@ Compared to `v1.1.1`
 ### Other Changes
 - sec(cli): harden downloader operations and gRPC client lifecycle (0525172)
 
-# Change Log
-
-All notable changes to the "arduino-unified" extension will be documented in this file.
-
-Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
-
 ## [1.1.1] - 2026-04-28
 
 ### 🐛 Bug Fixes
@@ -151,6 +160,4 @@ Arduino Unified 1.0.0 is the first stable release of the extension.
 
 ### ♻️ Other Changes
 - Update dependencies.
-
-## [Unreleased]
 

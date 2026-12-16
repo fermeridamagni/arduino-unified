@@ -1,4 +1,10 @@
-import { BookOpen } from "lucide-react";
+import {
+	ArrowUpCircle,
+	BookOpen,
+	Code2,
+	FolderArchive,
+	GitBranch,
+} from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import {
 	createInitialPackageManagerState,
@@ -42,9 +48,9 @@ export function LibraryExplorer() {
 	);
 
 	const handleInstall = useCallback(
-		(id: string, _isUpdate: boolean) => {
+		(id: string, _isUpdate: boolean, version?: string) => {
 			dispatch({ id, type: "INSTALL_START" });
-			sendRequest({ name: id, type: "LIBRARY_INSTALL" });
+			sendRequest({ name: id, type: "LIBRARY_INSTALL", version });
 		},
 		[sendRequest],
 	);
@@ -64,6 +70,11 @@ export function LibraryExplorer() {
 	const handleRefreshIndex = useCallback(() => {
 		dispatch({ type: "INDEX_UPDATE_START" });
 		sendRequest({ type: "LIBRARY_UPDATE_INDEX" });
+	}, [sendRequest]);
+
+	const handleUpgradeAll = useCallback(() => {
+		dispatch({ type: "INDEX_UPDATE_START" });
+		sendRequest({ type: "LIBRARY_UPGRADE_ALL" });
 	}, [sendRequest]);
 
 	useEffect(() => {
@@ -102,7 +113,7 @@ export function LibraryExplorer() {
 								? {
 										...lib,
 										installed: true,
-										installedVersion: lib.version,
+										installedVersion: message.installedVersion ?? lib.version,
 									}
 								: lib,
 						type: "INSTALL_COMPLETE",
@@ -125,6 +136,7 @@ export function LibraryExplorer() {
 					break;
 
 				case "LIBRARY_INDEX_UPDATED":
+				case "LIBRARY_UPGRADE_ALL_COMPLETE":
 					dispatch({ type: "INDEX_UPDATED" });
 					handleSearch(lastQueryRef.current);
 					break;
@@ -195,6 +207,10 @@ export function LibraryExplorer() {
 		state.lastFailedAction,
 	]);
 
+	const includesByLib = new Map(
+		state.results.map((lib) => [lib.name, lib.providesIncludes]),
+	);
+
 	const items: PackageItem[] = state.results.map((lib) => {
 		const metadata: Record<string, string> = {};
 		metadata.Author = lib.author || "Unknown";
@@ -203,6 +219,7 @@ export function LibraryExplorer() {
 		}
 
 		return {
+			availableVersions: lib.availableVersions,
 			id: lib.name,
 			name: lib.name,
 			version: lib.version || "",
@@ -214,12 +231,51 @@ export function LibraryExplorer() {
 		};
 	});
 
+	const isBusy =
+		Boolean(state.installingId) ||
+		Boolean(state.uninstallingId) ||
+		Boolean(state.refreshingIndex);
+
 	return (
 		<PackageManager
 			canRetry={Boolean(state.lastFailedAction)}
 			emptyIcon={<BookOpen size={48} />}
 			emptyMessage="No libraries found. Try searching for something else."
 			error={state.error}
+			extraHeaderActions={
+				<>
+					<button
+						type="button"
+						className="oled-btn px-3 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+						disabled={isBusy}
+						onClick={() => sendRequest({ type: "LIBRARY_INSTALL_ZIP" })}
+						title="Install library from local .zip archive"
+					>
+						<FolderArchive size={14} />
+						.ZIP
+					</button>
+					<button
+						type="button"
+						className="oled-btn px-3 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+						disabled={isBusy}
+						onClick={() => sendRequest({ type: "LIBRARY_INSTALL_GIT" })}
+						title="Install library from Git URL"
+					>
+						<GitBranch size={14} />
+						Git URL
+					</button>
+					<button
+						type="button"
+						className="oled-btn px-3 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+						disabled={isBusy}
+						onClick={handleUpgradeAll}
+						title="Update all installed libraries"
+					>
+						<ArrowUpCircle size={14} />
+						Update All
+					</button>
+				</>
+			}
 			icon={<BookOpen className="text-[#00979C]" size={24} />}
 			installingId={state.installingId}
 			loading={state.loading}
@@ -232,6 +288,26 @@ export function LibraryExplorer() {
 			placeholder="Search libraries (e.g., DHT11, WiFi)..."
 			progress={state.progress}
 			refreshingIndex={state.refreshingIndex}
+			renderExtraCardActions={(item, busy) =>
+				item.installed ? (
+					<button
+						type="button"
+						className="oled-btn px-2.5 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+						disabled={busy}
+						onClick={() =>
+							sendRequest({
+								includes: includesByLib.get(item.id),
+								name: item.id,
+								type: "LIBRARY_INSERT_INCLUDE",
+							})
+						}
+						title="Insert #include directive into active sketch"
+					>
+						<Code2 size={14} />
+						#include
+					</button>
+				) : null
+			}
 			results={items}
 			title="Library Manager"
 			uninstallingId={state.uninstallingId}

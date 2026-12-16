@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>The Complete Arduino Development Environment for VS Code</strong><br>
-  Out-of-the-box tooling • AI-powered assistance • Modern developer experience
+  Zero-config toolchain • Real-time IntelliSense • Reproducible <code>sketch.yaml</code> workspaces • AI + MCP hardware loop
 </p>
 
 <p align="center">
@@ -19,260 +19,248 @@
 
 ## ✨ What is Arduino Unified?
 
-**Arduino Unified** streamlines your Arduino workflow by automating the installation of the official toolchain—including **Arduino CLI**, **Language Server**, and **Clangd**—providing a true out-of-the-box experience. No more fragmented extensions or complex configurations; just pure, efficient coding for your hardware projects.
-
-Built on the same proven foundation as Arduino IDE 2.x (gRPC + arduino-cli daemon), Arduino Unified brings modern development practices and AI-powered assistance directly into VS Code.
+**Arduino Unified** streamlines your embedded workflow by automating the installation and lifecycle of the official Arduino toolchain—including **Arduino CLI**, **Arduino Language Server**, and **Clangd**—directly inside VS Code. No fragmented extensions or hand-crafted `c_cpp_properties.json` files; just fast, reproducible hardware development built on the same gRPC + `arduino-cli` daemon foundation as Arduino IDE 2.x.
 
 ### 🎯 Key Highlights
 
-- **🚀 Zero Configuration** - Auto-downloads and manages the entire Arduino toolchain
-- **🤖 AI-Powered** - GitHub Copilot integration with Arduino-specific tools
-- **📡 Real-time Board Discovery** - Automatic detection of connected boards
-- **📊 Serial Plotter** - Beautiful data visualization for sensor readings
-- **🎨 Modern UI** - React-based webviews for library/platform management
-- **🔌 Offline-First** - No cloud dependency, fully functional locally
-- **🌐 Universal Support** - Official Arduino, ESP32, ESP8266, STM32, and more
+- **🚀 Zero-Config Toolchain** — Auto-downloads and manages `arduino-cli`, `arduino-language-server`, and `clangd` with real-time `.ino`/`.pde` IntelliSense
+- **🧭 Dedicated Activity Bar Sidebar** — Native *Workspace & Target*, *Quick Actions*, *Examples Explorer*, and *Connected Devices* views
+- **📦 Reproducible `sketch.yaml` Workspaces** — Build profiles, environment snapshots, and automatic missing-dependency sync across machines
+- **🎛️ Full Board & FQBN Control** — Search all installed/installable boards (including CH340/CP2102 generic USB-UART boards) and edit FQBN options live
+- **📡 Pro Serial Studio, `uPlot` Plotter & Crash Decoder** — Terminal monitor, rich Serial Studio webview, high-speed `uPlot` charting, DTR/RTS reset, auto-reconnect, and live `addr2line` backtrace decoding
+- **🔬 Embedded Firmware Tooling** — ELF Flash/RAM Memory Analyzer, LittleFS/SPIFFS/FatFS filesystem uploader, and interactive `pins_arduino.h` Board Pinout Inspector
+- **🤖 Multi-Agent AI Hardware Loop** — Portable `arduino-unified` Agent Skill (`SKILL.md`), persistent reload-resilient `stdio` MCP bridge (16 tools, 4 resources, 3 prompts), one-click multi-agent setup wizard for Claude Code, Cursor, Codex, Antigravity, Gemini CLI, and Copilot, plus `@arduino` chat and smart header-install quick fixes
+- **🧪 Native VS Code Workflows** — Built-in `arduino` `TaskProvider` (`tasks.json`), AUnit/Unity serial Test Explorer runner, and `cortex-debug` integration
+- **🩺 Environment & Connection Doctor** — Built-in diagnostics, conflict detection, and download cache cleaner
 
 ---
 
 ## 🚀 Features
 
-### Core Development Tools
+### 🧭 Activity Bar Sidebar & Examples Explorer
 
-#### ⚡ Compile & Upload
+Open the **Arduino Unified** icon in the VS Code Activity Bar to access four native tree views:
 
-- One-click sketch compilation with configurable warning levels
-- Direct upload to board or via programmer
-- Bootloader burning support
-- Binary export for production
-- Memory usage analysis (Flash/RAM)
-- Real-time compilation output
+- **Workspace & Target** — Active sketch, `sketch.yaml` profile, selected board, port status, clickable FQBN configuration options, and last build Flash/RAM usage summary
+- **Quick Actions** — One-click access to Compile, Upload, Serial Monitor, Serial Studio, Serial Plotter, Board/Library Managers, Memory Analyzer, Pinout Inspector, Filesystem Uploader, and Environment Doctor
+- **Examples** — Browse built-in, platform, and installed library example sketches and safely copy any example into a new editable sketch
+- **Connected Devices** — Live USB/Serial/Network board list with quick board selection and inline Serial Monitor launch
 
-#### 🔍 Board Management
+### ⚡ Hardened Compile & Upload
 
-- **Real-time board discovery** - Automatic detection via USB/Serial/Network
-- Status bar board selector with quick switching
-- Support for all Arduino-compatible boards
-- Custom board configuration (CPU speed, variants, etc.)
-- FQBN (Fully Qualified Board Name) support
+- One-click compilation with concurrency locking, task cancellation, and configurable warning levels
+- **Unsaved buffer compilation** — Optionally compile unsaved editor buffers via gRPC `source_override` (`arduinoUnified.compile.saveBeforeCompile`)
+- Structured compiler diagnostics surfaced directly in the VS Code **Problems** panel
+- Direct upload, upload via programmer, bootloader burning, and compiled binary export
+- **OTA & Custom Upload Authentication** — Interactive prompts for board-defined upload user fields (e.g., OTA passwords)
+- Automatic Serial Monitor pause/resume around uploads so ports stay unlocked
 
-#### 📚 Library & Platform Management
+### 🔍 Board Management & FQBN Configuration
 
-- Beautiful webview interface for library search
-- One-click library installation with dependency resolution
-- Platform (core) installation for 3rd-party boards
-- Automatic library updates
-- Configurable board manager URLs
+- **Real-time board discovery** across USB, Serial, and Network ports
+- **All-Boards Picker** — Shows connected boards first, followed by all installed boards (`boardListAll`) and searchable installable boards so CH340/CP2102/FTDI boards never require typing FQBNs manually
+- **Interactive Board Configuration Options** (`Arduino Unified: Configure Board Options`) — Configure CPU/bootloader (`atmega328old`), ESP32 Partition Scheme, USB CDC On Boot, PSRAM, upload speed, and more with immediate IntelliSense refresh
 
-#### 🖥️ Serial Communication
+### 📦 Reproducible Environments (`sketch.yaml`)
 
-- **Serial Monitor** - Real-time serial communication in VS Code terminal
-- **Serial Plotter** - Live data visualization with Chart.js
-- Configurable baud rates (300 - 921600)
-- Multiple line ending options
-- Timestamp support
-- Auto-scroll and buffer management
+- Auto-detects `sketch.yaml` build profiles and lets you switch profiles (`Arduino Unified: Select Build Profile (sketch.yaml)`)
+- **Snapshot Current Environment** — Save your active FQBN, options, pinned platform version, and used libraries into `sketch.yaml`
+- **Cross-Project Environment Sync** — Automatically audits `sketch.yaml` on sketch open/switch and surfaces one-click installation for missing board URLs, platforms, or libraries
+- Configurable dependency recording (`arduinoUnified.environment.autoRecordDependencies`: `prompt`, `always`, or `never`) when installing new libraries or platforms
 
-#### 🐛 Debugging Support
+### 📚 Library & Board Manager + Environment Doctor
 
-- Integration with hardware debuggers (JTAG, SWD)
-- Seamless cortex-debug integration
-- Optimize for debug compilation option
-- Check debug support for selected board
+- Modern React webviews for **Library Manager** and **Board Manager** with version selection dropdowns and **Update All**
+- Install libraries from the official registry, local **`.zip` archives**, or **Git URLs**
+- One-click **Insert `#include`** on installed library cards using real header metadata
+- **Curated Board Manager URL Presets** — Add ESP32, ESP8266, RP2040/Pico, STM32duino, Teensy, MCUdude MiniCore, Seeed Studio, and Adafruit package indexes in one click
+- **Environment & Connection Doctor** (`Arduino Unified: Run Environment & Connection Doctor`) — Verifies CLI/ALS/Clangd binaries, serial permissions, conflicting VS Code extensions, and cache size, with sanitized Markdown diagnostics ready for bug reports
+- **Download Cache Cleaner** (`Arduino Unified: Clean Download Cache`) to reclaim disk space safely
 
-### AI-Powered Assistance
+### 🖥️ Serial Monitor, Pro Serial Studio, Plotter & Crash Decoder
 
-#### 🤖 @arduino Chat Participant
+- **Serial Monitor** — Integrated VS Code terminal with configurable baud rates (`300`–`921600`), line endings, timestamps, auto-scroll, and **DTR/RTS hardware reset** (`Arduino Unified: Reset Board (DTR/RTS)`)
+- **Pro Serial Studio** (`Arduino Unified: Open Serial Studio`) — Dedicated webview terminal with auto-reconnect across board unplugs/uploads, filtering, history, and quick controls
+- **Serial Plotter** (`Arduino Unified: Open Serial Plotter`) — High-throughput live multi-channel visualization powered by **`uPlot`**, supporting `label:value` parsing, pause/resume, and CSV export
+- **Live Crash & Backtrace Decoder** — Automatically detects ESP32 backtraces, ESP8266 `epc` exceptions, and ARM Cortex-M fault registers in serial output and resolves source file/line frames via the board toolchain's `addr2line`
 
-Ask questions and get Arduino-specific help directly in VS Code:
+### 🔬 Embedded Firmware & Hardware Reference Tools
+
+- **Flash/RAM ELF Memory Analyzer** (`Arduino Unified: Inspect Memory Usage (ELF Analyzer)`) — Inspects compiled `.elf` symbols using the toolchain's `nm` binary to break down Flash and RAM consumption by component (Sketch, Libraries, Core) and tracks build-to-build memory deltas
+- **Filesystem Image Uploader** (`Arduino Unified: Upload Filesystem Image (LittleFS / SPIFFS)`) — Packs and flashes `data/` folders to LittleFS, SPIFFS, or FatFS partitions (parsing board partition tables automatically)
+- **Interactive Board Pinout Inspector** (`Arduino Unified: Show Board Pinout & Reference`) — Parses the selected board variant's `pins_arduino.h` to display I2C, SPI, UART, Analog, LED, and GPIO mappings along with logic voltage and pin safety warnings
+
+### 🤖 AI-Powered Assistance & Bundled MCP Server
+
+#### `@arduino` Chat Participant
+
+Ask questions and drive hardware iterations directly in GitHub Copilot Chat:
 
 ```txt
-@arduino How do I read from a DHT22 temperature sensor?
-@arduino Why is my sketch using so much memory?
-@arduino Explain this compilation error
+@arduino How do I wire and read a DHT22 temperature sensor on this board?
+@arduino Compile my sketch and fix any errors or missing libraries
+@arduino Why is Flash usage so high in my last build?
 ```
 
-The AI assistant has context about:
+`@arduino` uses your currently selected VS Code chat model, supports multi-round tool calling (up to 5 rounds), and automatically attaches live context for:
 
-- Your current board and FQBN
-- Selected port and connection status
-- Installed libraries
-- Recent compilation errors
-- Serial monitor output
+- Current board, full FQBN options, and port status
+- Active `.ino`/C++ file and workspace compiler/IntelliSense diagnostics
+- Installed libraries, `sketch.yaml` environment status, and last build memory usage
 
-#### 🛠️ AI Language Model Tools
+#### 16 Language Model & MCP Tools
 
-The AI can directly invoke Arduino operations:
+Both `@arduino`/Copilot Agent Mode and external MCP agents can invoke these tools:
 
-- **Compile sketches** and analyze errors
-- **Query board information** (pins, programmers, config)
-- **Search libraries** in the Arduino registry
-- **Read serial output** for debugging assistance
+| Tool | Capability |
+| :--- | :--- |
+| `arduino_compile` | Compile the active sketch and return errors, warnings, and Flash/RAM usage |
+| `arduino_upload` | Flash the active sketch to the selected board |
+| `arduino_board_info` | Query FQBN, config options, parsed `pins_arduino.h` pinout, logic voltage, and warnings |
+| `arduino_list_boards` | List installed Arduino boards (optionally filtered by query) |
+| `arduino_list_ports` | List live connected USB, Serial, and Network ports and auto-detected boards |
+| `arduino_select_board` | Select the active board and optional port (programmatically via FQBN or via picker) |
+| `arduino_set_board_config` | Set an FQBN config option (e.g. `cpu`, `PartitionScheme`, `CDCOnBoot`) |
+| `arduino_library_search` | Search the official Arduino library registry |
+| `arduino_install_library` | Install a library by name and optional pinned version |
+| `arduino_serial_read` | Read recent buffered Serial Monitor output |
+| `arduino_serial_capture` | Capture live serial lines for a timeout window or line count |
+| `arduino_serial_write` | Send string commands to the connected board's serial port |
+| `arduino_reset_board` | Pulse DTR/RTS to hardware-reset the connected board |
+| `arduino_get_diagnostics` | Read active compiler and IntelliSense diagnostics across the workspace |
+| `arduino_memory_usage` | Inspect Flash/RAM section sizes and build-over-build deltas from the last build |
+| `arduino_sync_environment` | Audit `sketch.yaml` for missing dependencies and optionally auto-install them |
+
+#### 🔌 Multi-Agent Support: Persistent MCP Bridge & Portable Agent Skill
+
+Arduino Unified works across **Claude Code**, **Cursor**, **OpenAI Codex CLI**, **Antigravity**, **Gemini CLI**, **GitHub Copilot**, **Windsurf**, **Cline**, and **OpenCode**:
+
+- **One-Click Setup Wizard** — Run **`Arduino Unified: Configure AI Agents (MCP & Skills)`** (from the Command Palette or Quick Actions sidebar) to non-destructively configure MCP entries and install the portable `arduino-unified` Agent Skill for your chosen agents (workspace or global scope):
+  - **Claude Code**: `.mcp.json` / `~/.claude.json` + `.claude/skills/arduino-unified/`
+  - **Cursor**: `.cursor/mcp.json` / `~/.cursor/mcp.json` + `.cursor/skills/arduino-unified/`
+  - **OpenAI Codex CLI**: `.codex/config.toml` / `~/.codex/config.toml` + `.agents/skills/arduino-unified/`
+  - **VS Code / GitHub Copilot**: auto-registered natively via `mcpServerDefinitionProviders` + `chatSkills` (plus optional `.vscode/mcp.json` & `.github/skills/arduino-unified/`)
+  - **Antigravity / Gemini CLI**: `.gemini/settings.json` / `~/.gemini/settings.json` + `.agents/skills/arduino-unified/`
+- **Persistent Reload-Resilient `stdio` Bridge** — External agents connect through `~/.arduino-unified/mcp-bridge.js`, which discovers the live extension port and per-session Bearer token from `~/.arduino-unified/mcp-sessions.json` (`0600`). Agent connections automatically survive VS Code reloads and extension version upgrades without storing secrets in workspace files.
+- **Portable Agent Skill (`skills/arduino-unified/SKILL.md`)** — Follows the open `agentskills.io` standard and can also be installed directly from this repository via `npx skills add fermeridamagni/arduino-unified`.
+- **MCP Resources & Prompts** — Exposes 4 live resources (`arduino://board/active`, `arduino://environment`, `arduino://diagnostics`, `arduino://memory/last-build`) and 3 guided workflow prompts (`arduino_compile_and_fix`, `arduino_hardware_verify`, `arduino_sync_environment`), with opt-in confirmation prompts before flashing firmware or installing dependencies (`arduinoUnified.mcp.confirmHardwareActions`).
 
 #### 💡 Smart Code Actions
 
-- Auto-add missing `#include` directives
+- **Search & Install Missing Library** quick fix on `'Header.h' file not found` diagnostics
 - Suggest `pinMode()` calls for undeclared pins
-- "Explain Error with Copilot" for compilation errors
-- Context-aware quick fixes
+- **"Explain Error with Copilot"** quick fix on compilation errors
 
-### Language Support
+### 🧠 Language Support, Native Tasks, Testing & Debugging
 
-- Syntax highlighting for `.ino` and `.pde` files
-- IntelliSense and auto-completion
-- Arduino keyword documentation on hover
-- Code formatting with clang-format
-- Error diagnostics in Problems panel
+- **Real-Time IntelliSense** powered by auto-managed `arduino-language-server` (`0.7.7`) and `clangd` (`14.0.0`), with `.ino`/`.pde` TextMate grammar, build-completion refresh, and `clang-format` code formatting
+- **Native VS Code `TaskProvider`** — Define `type: "arduino"` tasks in `.vscode/tasks.json` for `compile`, `upload`, `exportBinary`, and `uploadFilesystem`
+- **Hardware Serial Test Explorer** — Discovers **AUnit** (`test(...)`, `testing(...)`) and **Unity** (`RUN_TEST(...)`) tests in your workspace, flashes the board, and streams live pass/fail/skip results into VS Code's Testing sidebar
+- **Hardware Debugging** — JTAG/SWD debugging via `cortex-debug`, optimize-for-debug builds, and per-board debug support checks
 
 ---
 
 ## 📦 Installation
 
-### From VS Code Marketplace
+### From VS Code Marketplace or Open VSX
 
-1. Open VS Code
-2. Go to Extensions (Ctrl+Shift+X / Cmd+Shift+X)
-3. Search for "Arduino Unified"
-4. Click Install
+1. Open VS Code (or a compatible editor using Open VSX)
+2. Go to Extensions (`Ctrl+Shift+X` / `Cmd+Shift+X`)
+3. Search for **"Arduino Unified"**
+4. Click **Install**
 
 ### First Launch
 
-On first activation, Arduino Unified will:
+On first activation in an Arduino workspace (or when opening a `.ino`/`.pde` file), Arduino Unified will:
 
-1. Prompt to download Arduino CLI (if not already installed)
-2. Initialize the Arduino environment
-3. Download board indexes and library lists
-4. Start the gRPC daemon for fast communication
-
-**That's it!** You're ready to start coding.
+1. Download and configure `arduino-cli`, `arduino-language-server`, and `clangd` (if custom paths are not configured)
+2. Initialize the Arduino configuration and update package/library indexes
+3. Start the local `arduino-cli` gRPC daemon and real-time board discovery
 
 ---
 
 ## 🎓 Getting Started
 
-### 1. Create a New Sketch
+1. **Create or Open a Sketch**: Run `Arduino Unified: New Sketch` or open any folder containing a `.ino`/`.pde` file.
+2. **Select Your Board & Options**: Click the board item in the status bar (or open the **Arduino Unified** Activity Bar sidebar) → `Arduino Unified: Select Board & Port`, then tune FQBN options via `Arduino Unified: Configure Board Options`.
+3. **Compile**: Click the `✓` icon in the editor title bar or run `Arduino Unified: Compile Sketch`.
+4. **Upload**: Click the `↑` icon in the editor title bar or run `Arduino Unified: Upload Sketch`.
+5. **Monitor & Plot**: Click the `🔌` or `📈` icons in the editor title bar, or launch `Arduino Unified: Open Serial Studio`.
 
-**Command Palette** → `Arduino Unified: New Sketch`
-
-Or use the default template in settings:
+### Example `tasks.json` Integration
 
 ```json
 {
-  "arduinoUnified.sketch.template": "void setup() {\n  Serial.begin(9600);\n}\n\nvoid loop() {\n  Serial.println(\"Hello, Arduino!\");\n  delay(1000);\n}\n"
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "type": "arduino",
+      "action": "compile",
+      "label": "Arduino: Compile",
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "type": "arduino",
+      "action": "upload",
+      "label": "Arduino: Upload"
+    }
+  ]
 }
 ```
-
-### 2. Select Your Board
-
-Click the board selector in the status bar → Choose your board and port
-
-Or use **Command Palette** → `Arduino Unified: Select Board & Port`
-
-### 3. Compile Your Sketch
-
-Click the ✓ icon in the editor title bar
-
-Or use **Command Palette** → `Arduino Unified: Compile Sketch`
-
-### 4. Upload to Board
-
-Click the ↑ icon in the editor title bar
-
-Or use **Command Palette** → `Arduino Unified: Upload Sketch`
-
-### 5. Open Serial Monitor
-
-Click the 🔌 icon in the editor title bar
-
-Or use **Command Palette** → `Arduino Unified: Open Serial Monitor`
-
----
-
-## 🤖 Using AI Features
-
-### Chat with @arduino
-
-Open GitHub Copilot Chat (Ctrl+Alt+I / Cmd+Option+I) and type:
-
-```txt
-@arduino I'm getting a "not enough memory" error. How can I optimize my sketch?
-```
-
-The AI has full context of your project and can:
-
-- Analyze your code
-- Compile and diagnose errors
-- Suggest optimizations
-- Find relevant libraries
-- Debug serial output issues
-
-### AI-Powered Debugging
-
-When you get a compilation error:
-
-1. Hover over the error in the Problems panel
-2. Click "Explain Error with Copilot"
-3. Get an AI explanation with suggested fixes
-
-### Ask for Library Recommendations
-
-```txt
-@arduino What's the best library for reading GPS data?
-```
-
-The AI will search the Arduino library registry and recommend options.
 
 ---
 
 ## ⚙️ Configuration
 
-### Essential Settings
+All settings are namespaced under `arduinoUnified.*`:
 
 ```jsonc
 {
-  // Custom Arduino CLI path (leave empty for auto-download)
+  // Toolchain & Language Server (leave paths empty for auto-managed downloads)
   "arduinoUnified.cli.path": "",
-  
-  // Arduino CLI version to auto-download
   "arduinoUnified.cli.version": "1.4.1",
-  
-  // Board manager URLs for 3rd-party platforms
+  "arduinoUnified.languageServer.path": "",
+  "arduinoUnified.languageServer.version": "0.7.7",
+  "arduinoUnified.languageServer.log": false,
+  "arduinoUnified.clangd.path": "",
+  "arduinoUnified.clangd.version": "14.0.0",
+  "arduinoUnified.formatter.path": "",
+
+  // Sketchbook & Board Manager
+  "arduinoUnified.sketchbook.path": "",
   "arduinoUnified.boardManager.additionalUrls": [
-    "https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json",
-    "http://arduino.esp8266.com/stable/package_esp8266com_index.json"
+    "https://espressif.github.io/arduino-esp32/package_esp32_index.json",
+    "https://arduino.esp8266.com/stable/package_esp8266com_index.json"
   ],
-  
-  // Compilation settings
+
+  // Compilation & Upload
   "arduinoUnified.compile.verbose": false,
-  "arduinoUnified.compile.warnings": "default",
+  "arduinoUnified.compile.warnings": "none", // "none" | "default" | "more" | "all"
   "arduinoUnified.compile.optimizeForDebug": false,
-  
-  // Upload settings
+  "arduinoUnified.compile.saveBeforeCompile": true,
   "arduinoUnified.upload.verbose": false,
   "arduinoUnified.upload.verify": false,
   "arduinoUnified.upload.autoVerify": true,
-  
-  // Serial monitor settings
+
+  // Serial Monitor
   "arduinoUnified.monitor.baudRate": 9600,
-  "arduinoUnified.monitor.lineEnding": "nl",
+  "arduinoUnified.monitor.lineEnding": "nl", // "none" | "nl" | "cr" | "nlcr"
   "arduinoUnified.monitor.autoScroll": true,
-  "arduinoUnified.monitor.timestamp": false
+  "arduinoUnified.monitor.timestamp": false,
+
+  // Reproducible Environment Sync (sketch.yaml)
+  "arduinoUnified.environment.autoCheck": true,
+  "arduinoUnified.environment.autoRecordDependencies": "prompt", // "prompt" | "always" | "never"
+
+  // Local MCP Server & Hardware Testing
+  "arduinoUnified.mcp.enabled": true,
+  "arduinoUnified.mcp.confirmHardwareActions": true,
+  "arduinoUnified.testing.timeoutMs": 30000,
+
+  // New Sketch Template
+  "arduinoUnified.sketch.template": "void setup() {\n  // put your setup code here, to run once:\n}\n\nvoid loop() {\n  // put your main code here, to run repeatedly:\n}\n"
 }
 ```
-
-### Compiler Warning Levels
-
-- **none** - No warnings
-- **default** - Standard compiler warnings
-- **more** - Additional warnings
-- **all** - All possible warnings (very verbose)
-
-### Line Endings for Serial
-
-- **none** - No line ending
-- **nl** - Newline (`\n`)
-- **cr** - Carriage return (`\r`)
-- **nlcr** - Both (`\r\n`)
 
 ---
 
@@ -280,26 +268,23 @@ The AI will search the Arduino library registry and recommend options.
 
 ### Official Arduino Boards
 
-- Arduino UNO, Mega, Nano, Micro, Leonardo
+- Arduino UNO (R3 / R4), Mega, Nano, Micro, Leonardo
 - Arduino Due, Zero, MKR series
-- Arduino Portenta, Opta, Giga
+- Arduino Portenta, Opta, Giga, Nicla
 
-### 3rd-Party Platforms
+### Built-In One-Click 3rd-Party Presets
 
-- **ESP32** - Espressif systems
-- **ESP8266** - Espressif systems
-- **STM32** - STMicroelectronics
-- Any board with Arduino Board Manager support
+Open **Board Manager** → **Manage Board URLs** to enable curated official package indexes in one click:
 
-Add board manager URLs in settings:
-
-```json
-{
-  "arduinoUnified.boardManager.additionalUrls": [
-    "https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json"
-  ]
-}
-```
+- **Espressif ESP32** (`https://espressif.github.io/arduino-esp32/package_esp32_index.json`)
+- **ESP8266 Community** (`https://arduino.esp8266.com/stable/package_esp8266com_index.json`)
+- **Raspberry Pi Pico / RP2040** (Earle Philhower)
+- **STM32duino** (STMicroelectronics)
+- **Teensy** (PJRC)
+- **MCUdude MiniCore** (ATmega328/168/88/8)
+- **Seeed Studio** (XIAO / SAMD / nRF52)
+- **Adafruit Boards** (SAMD / Feather / nRF52)
+- Plus any custom Arduino Board Manager URL
 
 ---
 
@@ -325,46 +310,43 @@ Add board manager URLs in settings:
 
 ## 🏗️ Architecture
 
-Arduino Unified is built on a modern, robust architecture:
-
 ```txt
-┌─────────────────────────────────────────────────────────────┐
-│                      VS Code Extension                       │
-│                                                               │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐      │
-│  │  Commands    │  │   Webviews   │  │  AI Tools    │      │
-│  │  & UI        │  │   (React)    │  │  & Chat      │      │
-│  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘      │
-│         │                  │                  │               │
-│         └──────────────────┼──────────────────┘               │
-│                            │                                  │
-│                    ┌───────▼────────┐                        │
-│                    │  gRPC Client   │                        │
-│                    │  (Proto-based) │                        │
-│                    └───────┬────────┘                        │
-└────────────────────────────┼─────────────────────────────────┘
-                             │
-                    ┌────────▼────────┐
-                    │  arduino-cli    │
-                    │     daemon      │
-                    │   (Go binary)   │
-                    └────────┬────────┘
-                             │
-              ┌──────────────┼──────────────┐
-              │              │              │
-         ┌────▼────┐    ┌────▼────┐   ┌────▼────┐
-         │  Board  │    │ Compile │   │  Upload │
-         │Discovery│    │ Tooling │   │ Tooling │
-         └─────────┘    └─────────┘   └─────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│                          VS Code Extension Host                         │
+│                                                                         │
+│  ┌──────────────┐  ┌───────────────┐  ┌──────────────┐  ┌────────────┐ │
+│  │ Activity Bar │  │ React/Vite    │  │ @arduino AI  │  │ Tasks &    │ │
+│  │ TreeViews &  │  │ Webviews (6)  │  │ 14 Tools &   │  │ Serial     │ │
+│  │ Commands     │  │ (uPlot, etc.) │  │ Local MCP    │  │ TestRunner │ │
+│  └──────┬───────┘  └───────┬───────┘  └──────┬───────┘  └─────┬──────┘ │
+│         └──────────────────┴────────┬────────┴────────────────┘        │
+│                                     │                                   │
+│  ┌──────────────────────┐   ┌───────▼────────┐   ┌───────────────────┐ │
+│  │ ExtensionStateStore  │◄─►│  gRPC Client   │   │ Language Client   │ │
+│  │ & sketch.yaml Sync   │   │ (Proto-based)  │   │ (ALS + Clangd)    │ │
+│  └──────────────────────┘   └───────┬────────┘   └─────────┬─────────┘ │
+└─────────────────────────────────────┼──────────────────────┼───────────┘
+                                      │                      │
+                             ┌────────▼────────┐    ┌────────▼─────────┐
+                             │  arduino-cli    │    │ arduino-language │
+                             │     daemon      │    │ -server + clangd │
+                             └────────┬────────┘    └──────────────────┘
+                                      │
+          ┌───────────────┬───────────┼───────────┬───────────────┐
+     ┌────▼────┐     ┌────▼────┐ ┌────▼────┐ ┌────▼────┐    ┌─────▼─────┐
+     │  Board  │     │ Compile │ │ Upload  │ │ Serial  │    │ ELF / FS  │
+     │Discovery│     │ & Core  │ │ & OTA   │ │ Monitor │    │ & Crash   │
+     └─────────┘     └─────────┘ └─────────┘ └─────────┘    │ Tooling   │
+                                                            └───────────┘
 ```
 
 ### Key Components
 
-- **gRPC Communication** - Type-safe, high-performance RPC
-- **Arduino CLI Daemon** - Official Arduino toolchain
-- **React Webviews** - Modern UI for library/platform management
-- **AI Integration** - Deep Copilot integration with Language Model API
-- **Board Discovery** - Real-time USB/Serial/Network detection
+- **gRPC Communication** — Type-safe protobuf client communicating with a local `arduino-cli` daemon
+- **Language Server Integration** — Auto-managed `arduino-language-server` + `clangd` backed by `vscode-languageclient`
+- **React 19 + Vite Webviews** — Six panels: Library Explorer, Board/Platform Manager, Pro Serial Studio, `uPlot` Serial Plotter, ELF Memory Analyzer, and Board Pinout Inspector
+- **AI & Localhost MCP Server** — `@arduino` chat participant, 14 Language Model Tools, and a Bearer-token-protected `127.0.0.1` MCP endpoint
+- **Reproducible Workspace Engine** — `sketch.yaml` profile parser, environment auditor, and one-click dependency sync
 
 ---
 
@@ -372,8 +354,10 @@ Arduino Unified is built on a modern, robust architecture:
 
 ### Prerequisites
 
-- Node.js 18+ and pnpm 8+
-- VS Code 1.107.0+
+- **Node.js** 24+ (`engines.node: >=24.0.0`)
+- **pnpm** 11.25+ (package management & workspace lockfiles)
+- **Bun** (used by `esbuild.ts` bundling and fast mocked unit tests)
+- **VS Code** 1.107.0+
 
 ### Building from Source
 
@@ -382,31 +366,39 @@ Arduino Unified is built on a modern, robust architecture:
 git clone https://github.com/fermeridamagni/arduino-unified.git
 cd arduino-unified
 
-# Install dependencies
+# Install root and webview dependencies
 pnpm install
+cd webview && pnpm install && cd ..
 
-# Build the extension
+# Type-check, lint, and build the extension + webviews
 pnpm run compile
 
-# Package the extension
+# Create a production build
 pnpm run package
 ```
 
 ### Running Tests
 
 ```bash
+# Fast mocked unit tests (Bun)
+pnpm run test:bun
+
+# Full VS Code Extension Host integration tests
 pnpm run test
 ```
 
 ### Code Quality
 
-This project uses [Ultracite](https://github.com/stackblitz/ultracite) for code quality:
+This project uses [Ultracite](https://github.com/haydenbleasel/ultracite) (Biome preset) and strict TypeScript:
 
 ```bash
-# Check for issues
+# Type-check TypeScript
+pnpm run check-types
+
+# Check formatting & lint rules
 pnpm run check
 
-# Auto-fix issues
+# Auto-fix formatting & lint issues
 pnpm run fix
 ```
 
@@ -425,10 +417,7 @@ We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for deta
 
 ## 🐛 Reporting Issues
 
-Found a bug or have a feature request? Please open an issue on [GitHub Issues](https://github.com/fermeridamagni/arduino-unified/issues) with:
-
-- **Bug reports**: Steps to reproduce, expected vs actual behavior, logs
-- **Feature requests**: Use case, proposed solution, alternatives considered
+Found a bug or have a feature request? Please run **`Arduino Unified: Run Environment & Connection Doctor`** to capture sanitized environment diagnostics, then open an issue on [GitHub Issues](https://github.com/fermeridamagni/arduino-unified/issues).
 
 For security vulnerabilities, please see [SECURITY.md](SECURITY.md).
 
@@ -436,7 +425,7 @@ For security vulnerabilities, please see [SECURITY.md](SECURITY.md).
 
 ## 📄 License
 
-This project is licensed under the **GNU General Public License v3.0** - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the **GNU General Public License v3.0** — see the [LICENSE](LICENSE) file for details.
 
 ### Third-Party Components
 
@@ -464,9 +453,9 @@ These are standard Google Protocol Buffer definitions used for message serializa
 
 ## 🙏 Acknowledgments
 
-- **Arduino Team** - For the amazing Arduino CLI and Language Server
-- **Microsoft** - For VS Code and GitHub Copilot
-- **Community** - For feedback, bug reports, and contributions
+- **Arduino Team** — For Arduino CLI and Arduino Language Server
+- **Microsoft** — For VS Code and GitHub Copilot
+- **Community** — For feedback, bug reports, and contributions
 
 ---
 

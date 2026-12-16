@@ -50,15 +50,17 @@ body:
       label: Feature Category
       description: Which area does this feature relate to?
       options:
-        - Compilation
-        - Upload
-        - Board Management
-        - Library Management
-        - Serial Monitor/Plotter
+        - Compilation & Upload
+        - Board Management & Pinout
+        - Library & Platform Manager
+        - Environment Sync (sketch.yaml)
+        - Sidebar & Examples Explorer
+        - Serial Monitor / Studio / Plotter
+        - Memory Analyzer & Filesystem
+        - IntelliSense / Language Server
+        - AI Assistant & MCP Server
+        - Tasks & Hardware Testing
         - Debugging
-        - AI Assistant
-        - Code Editing
-        - User Interface
         - Configuration
         - Other
     validations:

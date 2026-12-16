@@ -1,62 +1,242 @@
 import * as vscode from "vscode";
+import type { BoardConfigStore } from "../boards/config-store";
 import type { BoardSelector } from "../boards/selector";
 import type { ArduinoGrpcClient } from "../cli/grpc-client";
 import type { LibraryManager } from "../libraries/manager";
 import type { ArduinoSerialMonitor } from "../monitor/serial-monitor";
+import type { ExtensionStateStore } from "../state/extension-state";
+import { collectWorkspaceDiagnostics } from "./mcp-server";
+
+const MAX_TOOL_ROUNDS = 5;
+const MAX_CODE_CHARS = 6000;
 
 /**
- * System prompt providing Arduino context to the AI.
+ * Builds an up-to-date context prompt with board, FQBN options, active sketch,
+ * compiler diagnostics, memory summary, installed libraries, and environment state.
  */
-function buildSystemPrompt(
-  board: string,
-  fqbn: string,
-  port: string,
-  installedLibraries: string[]
-): string {
-  return [
-    "You are an Arduino programming assistant integrated into the Arduino Unified VSCode extension.",
-    "You help users write, debug, and understand Arduino code.",
+export function buildArduinoSystemPrompt(context: {
+  activeCode?: string;
+  activeFileName?: string;
+  board: string;
+  diagnosticsSummary?: string;
+  environmentSummary?: string;
+  fqbn: string;
+  installedLibraries: string[];
+  memorySummary?: string;
+  port: string;
+}): string {
+  const lines = [
+    "You are an expert Arduino embedded programming assistant integrated into Arduino Unified.",
+    "Use the available Arduino tools whenever compiling, checking board pinouts, installing libraries, or inspecting live serial output helps answer accurately.",
     "",
-    "## Current Context",
-    `- **Board**: ${board || "Not selected"}`,
-    `- **FQBN**: ${fqbn || "Not set"}`,
-    `- **Port**: ${port || "Not connected"}`,
-    installedLibraries.length > 0
-      ? `- **Installed Libraries**: ${installedLibraries.join(", ")}`
+    "## Current Hardware & Project Context",
+    `- **Board**: ${context.board || "Not selected"}`,
+    `- **FQBN**: ${context.fqbn || "Not set"}`,
+    `- **Port**: ${context.port || "Not connected"}`,
+    context.installedLibraries.length > 0
+      ? `- **Installed Libraries**: ${context.installedLibraries.join(", ")}`
       : "- **Installed Libraries**: None",
-    "",
-    "## Guidelines",
-    "- Write code compatible with the Arduino framework (C/C++ with Arduino extensions)",
-    "- Always include necessary #include directives",
-    "- Use appropriate pin modes (INPUT, OUTPUT, INPUT_PULLUP)",
-    "- Prefer non-blocking approaches (millis() instead of delay()) when appropriate",
-    "- Add clear comments explaining the code",
-    "- When suggesting hardware connections, be specific about pin numbers",
-    "- Consider memory constraints (RAM/Flash) of the target board",
-    "- Suggest appropriate libraries from the Arduino ecosystem",
-    "",
-    "## Available Tools",
-    "- `arduino_compile`: Compile the current sketch and return errors",
-    "- `arduino_board_info`: Get current board details and pin mappings",
-    "- `arduino_library_search`: Search the Arduino library registry",
-    "- `arduino_serial_read`: Read recent serial monitor output",
-  ].join("\n");
+  ];
+
+  if (context.environmentSummary) {
+    lines.push(
+      `- **Project Environment (sketch.yaml)**: ${context.environmentSummary}`
+    );
+  }
+  if (context.memorySummary) {
+    lines.push(`- **Last Build Memory**: ${context.memorySummary}`);
+  }
+  if (context.diagnosticsSummary) {
+    lines.push(
+      "",
+      "## Active Compiler / IntelliSense Diagnostics",
+      context.diagnosticsSummary
+    );
+  }
+  if (context.activeCode) {
+    lines.push(
+      "",
+      `## Active File (${context.activeFileName ?? "sketch.ino"})`,
+      "```cpp",
+      context.activeCode.slice(0, MAX_CODE_CHARS),
+      "```"
+    );
+  }
+
+  return lines.join("\n");
 }
 
 /**
- * Registers the @arduino Copilot Chat Participant.
- * Provides Arduino-aware AI assistance using VSCode's built-in Copilot API.
+ * Resolves the user's selected chat model (`request.model`) instead of hardcoding `gpt-4o`,
+ * falling back to any available VS Code chat model only if `request.model` is absent.
+ */
+async function resolveChatModel(
+  request: vscode.ChatRequest
+): Promise<vscode.LanguageModelChat | undefined> {
+  if (request.model) {
+    return request.model;
+  }
+  const models = await vscode.lm.selectChatModels({});
+  return models[0];
+}
+
+/**
+ * Collects live editor, diagnostic, memory, and environment context for `@arduino`.
+ */
+function gatherLiveChatContext(
+  selector: BoardSelector,
+  configStore?: BoardConfigStore,
+  stateStore?: ExtensionStateStore
+): {
+  activeCode?: string;
+  activeFileName?: string;
+  board: string;
+  diagnosticsSummary?: string;
+  environmentSummary?: string;
+  fqbn: string;
+  memorySummary?: string;
+  port: string;
+} {
+  const selection = selector.getSelection();
+  const fullFqbn =
+    selection.fqbn && configStore
+      ? configStore.getFqbnWithOptions(selection.fqbn)
+      : selection.fqbn;
+
+  const editor = vscode.window.activeTextEditor;
+  const activeCode = editor?.document.getText();
+  const activeFileName = editor?.document.fileName;
+
+  const diags = collectWorkspaceDiagnostics().slice(0, 15);
+  const diagnosticsSummary =
+    diags.length > 0
+      ? diags
+          .map((d) => `- [${d.severity}] ${d.file}:${d.line}: ${d.message}`)
+          .join("\n")
+      : undefined;
+
+  const state = stateStore?.getState();
+  const memorySummary = state?.lastBuild?.executableSectionsSize
+    ?.map((s) => `${s.name}: ${s.size}/${s.maxSize} B`)
+    .join(" | ");
+
+  const env = state?.environment;
+  const environmentSummary = env?.hasManifest
+    ? env.missingCount > 0
+      ? `Profile "${env.activeProfile ?? "default"}" has ${env.missingCount} missing item(s) (${env.summary ?? ""})`
+      : `Profile "${env.activeProfile ?? "default"}" is synced`
+    : undefined;
+
+  return {
+    board: selection.board?.name ?? "",
+    fqbn: fullFqbn,
+    port: selection.portAddress,
+    activeCode,
+    activeFileName,
+    diagnosticsSummary,
+    memorySummary,
+    environmentSummary,
+  };
+}
+
+function buildChatMessages(
+  systemPrompt: string,
+  history: vscode.ChatContext["history"],
+  currentPrompt: string
+): vscode.LanguageModelChatMessage[] {
+  const messages: vscode.LanguageModelChatMessage[] = [
+    vscode.LanguageModelChatMessage.User(systemPrompt),
+  ];
+
+  for (const turn of history) {
+    if (turn instanceof vscode.ChatRequestTurn) {
+      messages.push(vscode.LanguageModelChatMessage.User(turn.prompt));
+    } else if (turn instanceof vscode.ChatResponseTurn) {
+      const responseText = turn.response
+        .map((part) =>
+          part instanceof vscode.ChatResponseMarkdownPart
+            ? part.value.value
+            : ""
+        )
+        .join("");
+      messages.push(vscode.LanguageModelChatMessage.Assistant(responseText));
+    }
+  }
+
+  messages.push(vscode.LanguageModelChatMessage.User(currentPrompt));
+  return messages;
+}
+
+async function runToolCallingLoop(params: {
+  messages: vscode.LanguageModelChatMessage[];
+  model: vscode.LanguageModelChat;
+  request: vscode.ChatRequest;
+  stream: vscode.ChatResponseStream;
+  token: vscode.CancellationToken;
+  tools: vscode.LanguageModelChatTool[];
+}): Promise<void> {
+  const { messages, model, request, stream, token, tools } = params;
+
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    if (token.isCancellationRequested) {
+      return;
+    }
+    const response = await model.sendRequest(
+      messages,
+      tools.length > 0 ? { tools } : {},
+      token
+    );
+
+    const toolCalls: vscode.LanguageModelToolCallPart[] = [];
+    for await (const part of response.stream) {
+      if (token.isCancellationRequested) {
+        return;
+      }
+      if (part instanceof vscode.LanguageModelTextPart) {
+        stream.markdown(part.value);
+      } else if (part instanceof vscode.LanguageModelToolCallPart) {
+        toolCalls.push(part);
+      }
+    }
+
+    if (toolCalls.length === 0 || typeof vscode.lm.invokeTool !== "function") {
+      return;
+    }
+
+    messages.push(vscode.LanguageModelChatMessage.Assistant(toolCalls));
+    const toolResults: vscode.LanguageModelToolResultPart[] = [];
+    for (const call of toolCalls) {
+      stream.progress(`Running ${call.name}...`);
+      const result = await vscode.lm.invokeTool(
+        call.name,
+        {
+          input: call.input,
+          toolInvocationToken: request.toolInvocationToken,
+        },
+        token
+      );
+      toolResults.push(
+        new vscode.LanguageModelToolResultPart(call.callId, result.content)
+      );
+    }
+    messages.push(vscode.LanguageModelChatMessage.User(toolResults));
+  }
+}
+
+/**
+ * Registers the modernized `@arduino` Chat Participant with `request.model`,
+ * live workspace/diagnostics/memory context attachment, and multi-turn tool calling.
  */
 export function registerChatParticipant(
   context: vscode.ExtensionContext,
-  client: ArduinoGrpcClient,
+  _client: ArduinoGrpcClient,
   selector: BoardSelector,
   libraryManager: LibraryManager,
-  serialMonitor: ArduinoSerialMonitor
+  _serialMonitor: ArduinoSerialMonitor,
+  configStore?: BoardConfigStore,
+  stateStore?: ExtensionStateStore
 ): void {
-  // Check if the Chat API is available
   if (!vscode.chat?.createChatParticipant) {
-    // Copilot Chat API not available — silently skip
     return;
   }
 
@@ -68,74 +248,49 @@ export function registerChatParticipant(
       stream: vscode.ChatResponseStream,
       token: vscode.CancellationToken
     ) => {
-      const selection = selector.getSelection();
+      const model = await resolveChatModel(request);
+      if (!model) {
+        stream.markdown(
+          "⚠️ No chat language model is currently available. Please sign in to a supported AI provider in VS Code."
+        );
+        return;
+      }
 
-      // Build context-aware system prompt
       let installedLibraries: string[] = [];
       try {
         const libs = await libraryManager.listInstalled();
         installedLibraries = libs.map((l) => l.name);
       } catch {
-        // Ignore - libraries may not be loaded yet
+        // Ignore if CLI daemon not ready
       }
 
-      const systemPrompt = buildSystemPrompt(
-        selection.board?.name ?? "",
-        selection.fqbn,
-        selection.portAddress,
-        installedLibraries
+      const liveContext = gatherLiveChatContext(
+        selector,
+        configStore,
+        stateStore
+      );
+      const systemPrompt = buildArduinoSystemPrompt({
+        ...liveContext,
+        installedLibraries,
+      });
+      const messages = buildChatMessages(
+        systemPrompt,
+        chatContext.history,
+        request.prompt
+      );
+      const arduinoTools = (vscode.lm.tools ?? []).filter((t) =>
+        t.name.startsWith("arduino_")
       );
 
-      // Use VSCode Language Model API
-      const models = await vscode.lm.selectChatModels({
-        vendor: "copilot",
-        family: "gpt-4o",
-      });
-
-      const model = models[0];
-      if (!model) {
-        stream.markdown(
-          "⚠️ GitHub Copilot is not available. Please make sure you have an active Copilot subscription."
-        );
-        return;
-      }
-
-      // Build messages with history context
-      const messages: vscode.LanguageModelChatMessage[] = [
-        vscode.LanguageModelChatMessage.User(systemPrompt),
-      ];
-
-      // Add conversation history
-      for (const turn of chatContext.history) {
-        if (turn instanceof vscode.ChatRequestTurn) {
-          messages.push(vscode.LanguageModelChatMessage.User(turn.prompt));
-        } else if (turn instanceof vscode.ChatResponseTurn) {
-          const responseText = turn.response
-            .map((part) => {
-              if (part instanceof vscode.ChatResponseMarkdownPart) {
-                return part.value.value;
-              }
-              return "";
-            })
-            .join("");
-          messages.push(
-            vscode.LanguageModelChatMessage.Assistant(responseText)
-          );
-        }
-      }
-
-      // Add current request
-      messages.push(vscode.LanguageModelChatMessage.User(request.prompt));
-
       try {
-        const response = await model.sendRequest(messages, {}, token);
-
-        for await (const chunk of response.text) {
-          if (token.isCancellationRequested) {
-            break;
-          }
-          stream.markdown(chunk);
-        }
+        await runToolCallingLoop({
+          messages,
+          model,
+          request,
+          stream,
+          token,
+          tools: arduinoTools,
+        });
       } catch (error) {
         if (error instanceof vscode.LanguageModelError) {
           stream.markdown(`⚠️ AI Error: ${error.message}`);
@@ -147,6 +302,5 @@ export function registerChatParticipant(
   );
 
   participant.iconPath = new vscode.ThemeIcon("circuit-board");
-
   context.subscriptions.push(participant);
 }

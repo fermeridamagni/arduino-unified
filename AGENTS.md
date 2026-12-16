@@ -1,15 +1,15 @@
 # Project Guidelines
 
-This project is a VSCODE or VSX extension that provides tools for Arduino development directly in the editor. It is designed to enhance the development experience for Arduino developers by integrating various features and functionalities.
+This project is a VS Code / Open VSX extension that provides unified tools for Arduino development directly in the editor.
 
 ## Rules
 
-- Document and explain why the code is for.
+- Document and explain why the code exists.
 - Get pre-indexed knowledge about the project using the Codegraph MCP.
 - Always use up-to-date info with the Context7 MCP or searching the web.
-- Always use Bun as the package manager and runtime environment.
-- Always use TypeScript instead of Javascript.
-  - After writing a `ts` or `tsx` run `bun run check-types` to check for type errors.
+- Use **pnpm** (`11.25+`) for package management and workspace lockfiles (`pnpm install`, `cd webview && pnpm install`), and **Bun** for bundling (`bun esbuild.ts`), fast mocked unit tests (`bun run test:bun`), and running local scripts.
+- Always use TypeScript instead of JavaScript.
+  - After writing a `ts` or `tsx` file, run `bun run check-types` to check for type errors.
 - Always use Ultracite (Biome's zero-config preset) for code formatting and linting.
-  - Most issues are automatically fixable with `bun fix`.
-  - Before start writing a `ts` or `tsx` file, check the [Ultracite Code Standards](ULTRACITE.md).
+  - Most issues are automatically fixable with `bun run fix`.
+  - Before writing a `ts` or `tsx` file, check the [Ultracite Code Standards](ULTRACITE.md).

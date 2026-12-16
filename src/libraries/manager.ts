@@ -1,11 +1,13 @@
 import * as vscode from "vscode";
 import type { BoardDiscoveryService } from "../boards/discovery";
 import type { ArduinoGrpcClient } from "../cli/grpc-client";
+import { compareVersionsDesc } from "../platforms/board-url-presets";
 import {
   type ExtensionStateStore,
   formatFriendlyError,
 } from "../state/extension-state";
 import type {
+  LibraryItemDTO,
   LibraryWebviewRequest,
   LibraryWebviewResponse,
   WebviewOperation,
@@ -20,6 +22,7 @@ export interface LibraryInfo {
   author: string;
   availableVersions: string[];
   category: string;
+  examples?: string[];
   installed?: {
     version: string;
     installDir: string;
@@ -27,6 +30,7 @@ export interface LibraryInfo {
   maintainer: string;
   name: string;
   paragraph: string;
+  providesIncludes?: string[];
   sentence: string;
   types: string[];
   version: string;
@@ -149,15 +153,20 @@ export class LibraryManager implements vscode.Disposable {
             case "LIBRARY_INSTALL": {
               operation = "install";
               targetId = message.name;
+              const requestedVersion = message.version || undefined;
               const runInstall = async () => {
-                await this.install(message.name, undefined, (msg, percent) => {
-                  post({
-                    type: "LIBRARY_PROGRESS",
-                    name: message.name,
-                    message: msg,
-                    percent,
-                  });
-                });
+                await this.install(
+                  message.name,
+                  requestedVersion,
+                  (msg, percent) => {
+                    post({
+                      type: "LIBRARY_PROGRESS",
+                      name: message.name,
+                      message: msg,
+                      percent,
+                    });
+                  }
+                );
               };
               if (this.stateStore) {
                 await this.stateStore.runExclusiveOperation(
@@ -171,6 +180,7 @@ export class LibraryManager implements vscode.Disposable {
               post({
                 type: "LIBRARY_INSTALL_COMPLETE",
                 name: message.name,
+                installedVersion: requestedVersion,
               });
               break;
             }
@@ -221,6 +231,56 @@ export class LibraryManager implements vscode.Disposable {
                 await runUpdate();
               }
               post({ type: "LIBRARY_INDEX_UPDATED" });
+              break;
+            }
+            case "LIBRARY_UPGRADE_ALL": {
+              operation = "install";
+              const runUpgrade = async () => {
+                await this.upgradeAll();
+              };
+              if (this.stateStore) {
+                await this.stateStore.runExclusiveOperation(
+                  "installing-library",
+                  "upgrade-all",
+                  runUpgrade
+                );
+              } else {
+                await runUpgrade();
+              }
+              post({ type: "LIBRARY_UPGRADE_ALL_COMPLETE" });
+              break;
+            }
+            case "LIBRARY_INSTALL_ZIP": {
+              operation = "install";
+              const uris = await vscode.window.showOpenDialog({
+                canSelectFiles: true,
+                canSelectFolders: false,
+                canSelectMany: false,
+                filters: { "ZIP Archives": ["zip"] },
+                openLabel: "Install Library .ZIP",
+              });
+              if (uris?.[0]) {
+                await this.installFromZip(uris[0].fsPath);
+                post({ type: "LIBRARY_UPGRADE_ALL_COMPLETE" });
+              }
+              break;
+            }
+            case "LIBRARY_INSTALL_GIT": {
+              operation = "install";
+              const gitUrl =
+                message.url?.trim() ||
+                (await vscode.window.showInputBox({
+                  prompt: "Enter Git repository URL for the Arduino library",
+                  placeHolder: "https://github.com/owner/library.git",
+                }));
+              if (gitUrl?.trim()) {
+                await this.installFromGit(gitUrl.trim());
+                post({ type: "LIBRARY_UPGRADE_ALL_COMPLETE" });
+              }
+              break;
+            }
+            case "LIBRARY_INSERT_INCLUDE": {
+              await this.insertIncludeDirective(message.name, message.includes);
               break;
             }
             default:
@@ -279,18 +339,109 @@ export class LibraryManager implements vscode.Disposable {
   }
 
   /**
-   * Converts LibraryInfo to a simplified format for webview.
+   * Converts LibraryInfo to a DTO for the Library Manager webview.
    */
-  private toWebviewFormat(lib: LibraryInfo): LibraryInfoForWebview {
+  private toWebviewFormat(lib: LibraryInfo): LibraryItemDTO {
+    const versions =
+      lib.availableVersions.length > 0
+        ? [...lib.availableVersions].sort(compareVersionsDesc)
+        : lib.version
+          ? [lib.version]
+          : [];
     return {
       author: lib.author,
+      availableVersions: versions,
       category: lib.category,
       installed: !!lib.installed,
       installedVersion: lib.installed?.version,
       name: lib.name,
+      providesIncludes: lib.providesIncludes,
       sentence: lib.sentence,
       version: lib.version,
     };
+  }
+
+  /**
+   * Upgrades all installed libraries to their latest index versions.
+   */
+  async upgradeAll(): Promise<void> {
+    this.discovery.pause();
+    this.outputChannel.appendLine("[Library] Upgrading all libraries...");
+    try {
+      await this.client.libraryUpgradeAll();
+      this.outputChannel.appendLine("[Library] Upgraded all libraries");
+      this._onDidChangeLibraries.fire();
+    } finally {
+      this.discovery.resume(this.client);
+    }
+  }
+
+  /**
+   * Installs a library from a local `.zip` archive file.
+   */
+  async installFromZip(zipPath: string): Promise<void> {
+    this.discovery.pause();
+    this.outputChannel.appendLine(`[Library] Installing from ZIP: ${zipPath}`);
+    try {
+      await this.client.zipLibraryInstall(zipPath, true);
+      this.outputChannel.appendLine(
+        `[Library] Installed ZIP library: ${zipPath}`
+      );
+      this._onDidChangeLibraries.fire();
+    } finally {
+      this.discovery.resume(this.client);
+    }
+  }
+
+  /**
+   * Installs a library from a Git repository URL.
+   */
+  async installFromGit(gitUrl: string): Promise<void> {
+    this.discovery.pause();
+    this.outputChannel.appendLine(`[Library] Installing from Git: ${gitUrl}`);
+    try {
+      await this.client.gitLibraryInstall(gitUrl, true);
+      this.outputChannel.appendLine(
+        `[Library] Installed Git library: ${gitUrl}`
+      );
+      this._onDidChangeLibraries.fire();
+    } finally {
+      this.discovery.resume(this.client);
+    }
+  }
+
+  /**
+   * Inserts `#include <header.h>` directive(s) for a library at the top of the active editor.
+   */
+  async insertIncludeDirective(
+    libraryName: string,
+    providesIncludes?: string[]
+  ): Promise<void> {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) {
+      await vscode.window.showInformationMessage(
+        "Open a sketch (.ino/.h/.cpp) file first to insert #include."
+      );
+      return;
+    }
+
+    const directives =
+      providesIncludes && providesIncludes.length > 0
+        ? providesIncludes.map((inc) => `#include <${inc}>`)
+        : [this.getIncludeDirective(libraryName)];
+
+    const existingText = editor.document.getText();
+    const toInsert = directives.filter((d) => !existingText.includes(d));
+    if (toInsert.length === 0) {
+      await vscode.window.showInformationMessage(
+        `Include directive for "${libraryName}" is already present.`
+      );
+      return;
+    }
+
+    await editor.edit((editBuilder) => {
+      editBuilder.insert(new vscode.Position(0, 0), `${toInsert.join("\n")}\n`);
+    });
   }
 
   /**
@@ -434,11 +585,71 @@ export class LibraryManager implements vscode.Disposable {
   }
 
   /**
+   * Searches the library index for libraries that likely provide a given C/C++ header file
+   * (e.g., `DHT.h` or `Adafruit_NeoPixel.h`), prioritizing exact `providesIncludes` matches.
+   */
+  async findLibrariesForHeader(
+    headerName: string,
+    limit = 15
+  ): Promise<LibraryInfo[]> {
+    const cleanHeader = headerName.trim();
+    const stem = cleanHeader
+      .replace(/^.*\//, "")
+      .replace(/\.(h|hpp|hh|hxx)$/i, "");
+    const normalizedHeader = cleanHeader.toLowerCase();
+    const searchQuery = stem.replace(/[_-]+/g, " ").trim() || cleanHeader;
+
+    const results = await this.search(searchQuery, 40);
+    const ranked = [...results].sort((a, b) => {
+      const aExact = (a.providesIncludes ?? []).some(
+        (inc) => inc.toLowerCase() === normalizedHeader
+      );
+      const bExact = (b.providesIncludes ?? []).some(
+        (inc) => inc.toLowerCase() === normalizedHeader
+      );
+      if (aExact !== bExact) {
+        return aExact ? -1 : 1;
+      }
+      const aNameMatch = a.name.toLowerCase().includes(stem.toLowerCase());
+      const bNameMatch = b.name.toLowerCase().includes(stem.toLowerCase());
+      if (aNameMatch !== bNameMatch) {
+        return aNameMatch ? -1 : 1;
+      }
+      return 0;
+    });
+
+    return ranked.slice(0, limit);
+  }
+
+  /**
    * Parses a raw library object into a typed LibraryInfo.
    */
   private parseLibraryInfo(raw: Record<string, unknown>): LibraryInfo {
     const latest = (raw.latest ?? raw) as Record<string, unknown>;
     const release = (raw.release ?? {}) as Record<string, unknown>;
+    const rawAvailable = raw.availableVersions;
+    let availableVersions: string[] = [];
+    if (Array.isArray(rawAvailable)) {
+      availableVersions = rawAvailable.filter(
+        (v): v is string => typeof v === "string"
+      );
+    } else if (typeof release.version === "string" && release.version) {
+      availableVersions = [release.version];
+    }
+
+    const rawProvides =
+      latest.providesIncludes ??
+      latest.provides_includes ??
+      raw.providesIncludes ??
+      raw.provides_includes;
+    const providesIncludes = Array.isArray(rawProvides)
+      ? rawProvides.filter((v): v is string => typeof v === "string")
+      : [];
+
+    const rawExamples = raw.examples ?? latest.examples;
+    const examples = Array.isArray(rawExamples)
+      ? rawExamples.filter((v): v is string => typeof v === "string")
+      : [];
 
     return {
       name: (latest.name ?? raw.name ?? "") as string,
@@ -451,15 +662,15 @@ export class LibraryManager implements vscode.Disposable {
       category: (latest.category ?? "") as string,
       architectures: (latest.architectures ?? []) as string[],
       types: (latest.types ?? []) as string[],
+      providesIncludes,
+      examples,
       installed: raw.installedVersion
         ? {
             version: raw.installedVersion as string,
             installDir: (raw.installDir ?? "") as string,
           }
         : undefined,
-      availableVersions: ((raw.availableVersions ?? release.version)
-        ? [release.version as string]
-        : []) as string[],
+      availableVersions,
     };
   }
 }

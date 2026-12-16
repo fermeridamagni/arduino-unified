@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
 import type { BoardDiscoveryService } from "../boards/discovery";
 import type { ArduinoGrpcClient } from "../cli/grpc-client";
+import type { ArduinoCliConfig } from "../config/cli-config";
+import type { ArduinoSettings } from "../config/settings";
 import {
   type ExtensionStateStore,
   formatFriendlyError,
@@ -12,11 +14,13 @@ import type {
   WebviewOperation,
 } from "../webview/protocol";
 import type { WebviewProvider } from "../webview/webview-provider";
+import { BOARD_URL_PRESETS, compareVersionsDesc } from "./board-url-presets";
 
 /**
  * Platform (board package) info.
  */
 export interface PlatformInfo {
+  availableVersions?: string[];
   boards: Array<{ name: string; fqbn: string }>;
   id: string;
   installed: boolean;
@@ -40,6 +44,8 @@ export class PlatformManager implements vscode.Disposable {
   private readonly discovery: BoardDiscoveryService;
   private readonly webviewProvider: WebviewProvider;
   private readonly stateStore?: ExtensionStateStore;
+  private readonly settings?: ArduinoSettings;
+  private readonly cliConfig?: ArduinoCliConfig;
 
   private readonly _onDidChangePlatforms = new vscode.EventEmitter<void>();
   /** Fired after a board platform install/uninstall so IntelliSense can retry/refresh. */
@@ -51,13 +57,17 @@ export class PlatformManager implements vscode.Disposable {
     client: ArduinoGrpcClient,
     discovery: BoardDiscoveryService,
     webviewProvider: WebviewProvider,
-    stateStore?: ExtensionStateStore
+    stateStore?: ExtensionStateStore,
+    settings?: ArduinoSettings,
+    cliConfig?: ArduinoCliConfig
   ) {
     this.outputChannel = outputChannel;
     this.client = client;
     this.discovery = discovery;
     this.webviewProvider = webviewProvider;
     this.stateStore = stateStore;
+    this.settings = settings;
+    this.cliConfig = cliConfig;
   }
 
   /**
@@ -106,15 +116,20 @@ export class PlatformManager implements vscode.Disposable {
             case "PLATFORM_INSTALL": {
               operation = "install";
               targetId = message.id;
+              const requestedVersion = message.version || undefined;
               const runInstall = async () => {
-                await this.install(message.id, undefined, (msg, percent) => {
-                  post({
-                    type: "PLATFORM_PROGRESS",
-                    id: message.id,
-                    message: msg,
-                    percent,
-                  });
-                });
+                await this.install(
+                  message.id,
+                  requestedVersion,
+                  (msg, percent) => {
+                    post({
+                      type: "PLATFORM_PROGRESS",
+                      id: message.id,
+                      message: msg,
+                      percent,
+                    });
+                  }
+                );
               };
               if (this.stateStore) {
                 await this.stateStore.runExclusiveOperation(
@@ -128,6 +143,7 @@ export class PlatformManager implements vscode.Disposable {
               post({
                 type: "PLATFORM_INSTALL_COMPLETE",
                 id: message.id,
+                installedVersion: requestedVersion,
               });
               break;
             }
@@ -176,6 +192,49 @@ export class PlatformManager implements vscode.Disposable {
               post({ type: "PLATFORM_INDEX_UPDATED" });
               break;
             }
+            case "PLATFORM_GET_URLS": {
+              post({
+                type: "PLATFORM_URLS_UPDATED",
+                urls: this.settings?.additionalUrls ?? [],
+                presets: [...BOARD_URL_PRESETS],
+              });
+              break;
+            }
+            case "PLATFORM_SET_URLS": {
+              operation = "update-index";
+              const normalized = [
+                ...new Set(message.urls.map((u) => u.trim()).filter(Boolean)),
+              ];
+              if (this.settings) {
+                await this.settings.update(
+                  "boardManager.additionalUrls",
+                  normalized
+                );
+              }
+              if (this.cliConfig) {
+                await this.cliConfig.syncToCliDaemon(this.client);
+              }
+              const runRefresh = async () => {
+                await this.client.updateIndex();
+                await this.client.initInstance();
+              };
+              if (this.stateStore) {
+                await this.stateStore.runExclusiveOperation(
+                  "updating-index",
+                  "platforms",
+                  runRefresh
+                );
+              } else {
+                await runRefresh();
+              }
+              post({
+                type: "PLATFORM_URLS_UPDATED",
+                urls: normalized,
+                presets: [...BOARD_URL_PRESETS],
+              });
+              post({ type: "PLATFORM_INDEX_UPDATED" });
+              break;
+            }
             default:
               break;
           }
@@ -216,6 +275,7 @@ export class PlatformManager implements vscode.Disposable {
         : `Board platform package (${platform.id})`;
 
     return {
+      availableVersions: platform.availableVersions,
       id: platform.id,
       name: platform.name,
       maintainer: platform.maintainer,
@@ -364,12 +424,13 @@ export class PlatformManager implements vscode.Disposable {
 
     // Get latest release info
     let latestVersion = "";
+    let availableVersions: string[] = [];
     let boards: Array<{ name: string; fqbn: string }> = [];
     let types: string[] = [];
 
     if (releases) {
-      const versions = Object.keys(releases).sort();
-      latestVersion = versions.at(-1) ?? "";
+      availableVersions = Object.keys(releases).sort(compareVersionsDesc);
+      latestVersion = availableVersions[0] ?? "";
       const latestRelease = releases[latestVersion];
       if (latestRelease) {
         boards = ((latestRelease.boards ?? []) as Record<string, string>[]).map(
@@ -380,6 +441,7 @@ export class PlatformManager implements vscode.Disposable {
     }
 
     return {
+      availableVersions,
       id: (metadata.id ?? "") as string,
       name: (raw.name ?? metadata.id ?? "") as string,
       maintainer: (metadata.maintainer ?? "") as string,

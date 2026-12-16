@@ -2,6 +2,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 
+export type WebviewPanelMode =
+  | "libraries"
+  | "platforms"
+  | "plotter"
+  | "studio"
+  | "memory"
+  | "pinout";
+
 export class WebviewProvider implements vscode.Disposable {
   private readonly panels: Map<string, vscode.WebviewPanel> = new Map();
   private readonly messageDisposables: Map<string, vscode.Disposable> =
@@ -15,7 +23,7 @@ export class WebviewProvider implements vscode.Disposable {
   async openWebview(
     id: string,
     title: string,
-    mode: "libraries" | "platforms" | "plotter",
+    mode: WebviewPanelMode,
     viewColumn: vscode.ViewColumn = vscode.ViewColumn.Active
   ): Promise<vscode.WebviewPanel> {
     let panel = this.panels.get(id);
