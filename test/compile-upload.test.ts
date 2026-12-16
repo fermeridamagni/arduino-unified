@@ -238,41 +238,25 @@ suite("Compile & Upload Pipeline Hardening Tests", () => {
       assert.strictEqual(lastBuild?.boardPlatform?.id, "esp32:esp32");
       assert.strictEqual(lastBuild?.usedLibraries?.[0].name, "WiFi");
 
-      // Set active editor to sketch file so uploadSketch resolves it
-      const originalActive = vscode.window.activeTextEditor;
-      (vscode.window as unknown as Record<string, unknown>).activeTextEditor = {
-        document: {
-          fileName: path.join(sketchDir, "MySketch.ino"),
-          languageId: "ino",
-        },
-      };
-
-      try {
-        const uploadRes = await uploadSketch(
-          mockClient,
-          selector,
-          configStore,
-          settings,
-          discovery,
-          output,
-          diagCollection,
-          undefined,
-          stateStore,
-          createMockSecrets()
-        );
-        assert.ok(uploadRes?.success);
-        assert.strictEqual(
-          uploadRes?.updatedPortAddress,
-          "/dev/cu.usbmodem102"
-        );
-        assert.strictEqual(
-          selector.getSelection().portAddress,
-          "/dev/cu.usbmodem102"
-        );
-      } finally {
-        (vscode.window as unknown as Record<string, unknown>).activeTextEditor =
-          originalActive;
-      }
+      const uploadRes = await uploadSketch(
+        mockClient,
+        selector,
+        configStore,
+        settings,
+        discovery,
+        output,
+        diagCollection,
+        undefined,
+        stateStore,
+        createMockSecrets(),
+        { sketchPathOverride: sketchDir }
+      );
+      assert.ok(uploadRes?.success);
+      assert.strictEqual(uploadRes?.updatedPortAddress, "/dev/cu.usbmodem102");
+      assert.strictEqual(
+        selector.getSelection().portAddress,
+        "/dev/cu.usbmodem102"
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
       diagCollection.dispose();

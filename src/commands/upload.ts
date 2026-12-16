@@ -219,7 +219,8 @@ async function uploadSketch(
   diagnosticCollection: vscode.DiagnosticCollection,
   languageServer?: ArduinoLanguageServer,
   stateStore?: ExtensionStateStore,
-  secrets?: vscode.SecretStorage
+  secrets?: vscode.SecretStorage,
+  options?: { sketchPathOverride?: string }
 ): Promise<UploadResult | null> {
   if (stateStore) {
     try {
@@ -239,9 +240,11 @@ async function uploadSketch(
   }
 
   const sketchPath =
+    options?.sketchPathOverride ??
     (await resolveActiveSketchDir({
       currentSketchDir: languageServer?.getCurrentSketchDir(),
-    })) ?? getSketchPath();
+    })) ??
+    getSketchPath();
   if (!sketchPath) {
     await vscode.window.showErrorMessage(
       "No sketch file open. Open an .ino file first."
