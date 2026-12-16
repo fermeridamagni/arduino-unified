@@ -10,7 +10,9 @@ on:
       - "webview/**/*.tsx"
       - "package.json"
       - "webview/package.json"
-      - "esbuild.ts"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "build.ts"
       - "tsconfig.json"
       - "biome.jsonc"
       - ".vscodeignore"
@@ -24,7 +26,9 @@ on:
       - "webview/**/*.tsx"
       - "package.json"
       - "webview/package.json"
-      - "esbuild.ts"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "build.ts"
       - "tsconfig.json"
       - "biome.jsonc"
       - ".vscodeignore"
@@ -50,46 +54,43 @@ jobs:
       - name: Configure Git line endings
         run: git config core.autocrlf false
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 11.25.0
-
-      - name: Setup Node.js ${{ matrix.node-version }}
+      - name: Setup Node.js ${{ matrix.node-version }} (VS Code Extension Host runtime)
         uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
-          cache: "pnpm"
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
         with:
-          bun-version: latest
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install webview dependencies
-        run: cd webview && pnpm install --frozen-lockfile
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
 
       - name: Check types
-        run: pnpm run check-types
+        run: bun run check-types
 
       - name: Lint code
-        run: pnpm run check
+        run: bun run check
 
       - name: Build extension
-        run: pnpm run compile
+        run: bun run compile
 
       - name: Run unit tests (Bun)
-        run: pnpm run test:bun
+        run: bun run test:bun
 
       - name: Run tests
-        run: pnpm run test
+        run: bun run test
         if: runner.os != 'Linux'
 
       - name: Run tests with Xvfb
-        run: xvfb-run -a pnpm run test
+        run: xvfb-run -a bun run test
         if: runner.os == 'Linux'
 
   package:
@@ -100,32 +101,27 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 11.25.0
-
-      - name: Setup Node.js
+      - name: Setup Node.js (VSIX CLI runtime)
         uses: actions/setup-node@v7
         with:
           node-version: "24.20.0"
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
         with:
-          bun-version: latest
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install webview dependencies
-        run: cd webview && pnpm install --frozen-lockfile
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
 
       - name: Package extension
-        run: |
-          npm install -g @vscode/vsce
-          pnpm run package
-          vsce package --no-dependencies
+        run: bunx @vscode/vsce package --no-dependencies
 
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@v4

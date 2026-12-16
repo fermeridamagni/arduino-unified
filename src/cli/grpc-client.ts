@@ -52,7 +52,7 @@ export class ArduinoGrpcClient extends EventEmitter {
   constructor(outputChannel: vscode.OutputChannel) {
     super();
     this.outputChannel = outputChannel;
-    // __dirname is `dist/` at runtime because esbuild bundles everything to dist/extension.js
+    // __dirname is `dist/` at runtime because Bun.build bundles everything to dist/extension.js
     this.protoRoot = path.join(__dirname, "proto");
   }
 

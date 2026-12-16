@@ -101,7 +101,7 @@ export class WebviewProvider implements vscode.Disposable {
     try {
       html = await fs.promises.readFile(indexPath, "utf8");
     } catch {
-      return `<!DOCTYPE html><html><body><h2>Engineering Error</h2><p>Webview build not found. Run 'pnpm run compile-webview'.</p></body></html>`;
+      return `<!DOCTYPE html><html><body><h2>Engineering Error</h2><p>Webview build not found. Run 'bun run compile-webview'.</p></body></html>`;
     }
 
     // Add Content Security Policy (CSP) header for webview security

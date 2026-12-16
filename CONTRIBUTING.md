@@ -60,9 +60,8 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may be repor
 
 ### Prerequisites
 
-- **Node.js** 24 or higher (`engines.node: >=24.0.0`)
-- **pnpm** 11.25 or higher (package management & workspace lockfiles)
-- **Bun** (used by `esbuild.ts` bundling and fast mocked unit tests)
+- **Bun** 1.4 or higher (package management, workspaces, `Bun.build` bundling, and fast mocked unit tests)
+- **Node.js** 24 or higher (`engines.node: >=24.0.0`, runtime for VS Code Extension Host integration tests)
 - **VS Code** 1.107.0 or higher
 - **Git**
 
@@ -83,17 +82,16 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may be repor
    git remote add upstream https://github.com/fermeridamagni/arduino-unified.git
    ```
 
-4. **Install root and webview dependencies**:
+4. **Install workspace dependencies** (root + `webview`):
 
    ```bash
-   pnpm install
-   cd webview && pnpm install && cd ..
+   bun install
    ```
 
 5. **Build the project**:
 
    ```bash
-   pnpm run compile
+   bun run compile
    ```
 
 6. **Open in VS Code**:
@@ -169,24 +167,24 @@ chore(deps): update @grpc/grpc-js to 1.14.3
 3. **Run type-checking and code quality checks**:
 
    ```bash
-   pnpm run check-types
-   pnpm run check
+   bun run check-types
+   bun run check
    ```
 
 4. **Auto-fix formatting & lint issues**:
 
    ```bash
-   pnpm run fix
+   bun run fix
    ```
 
 5. **Run tests**:
 
    ```bash
    # Fast mocked unit tests (Bun)
-   pnpm run test:bun
+   bun run test:bun
 
    # Full VS Code Extension Host integration tests
-   pnpm run test
+   bun run test
    ```
 
 6. **Commit your changes**:
@@ -217,9 +215,9 @@ This project uses **[Ultracite](https://github.com/haydenbleasel/ultracite)**, a
 
 ### Quick Reference
 
-- **Check for issues**: `pnpm run check`
-- **Auto-fix issues**: `pnpm run fix`
-- **Diagnose setup**: `pnpm dlx ultracite doctor`
+- **Check for issues**: `bun run check`
+- **Auto-fix issues**: `bun run fix`
+- **Diagnose setup**: `bunx ultracite doctor`
 
 ### Core Principles
 
@@ -324,16 +322,16 @@ async function compileSketch(options: CompileOptions): Promise<CompileResult> {
 
 ```bash
 # Run fast mocked unit tests via Bun
-pnpm run test:bun
+bun run test:bun
 
 # Run full VS Code Extension Host integration tests
-pnpm run test
+bun run test
 
 # Compile tests only
-pnpm run compile-tests
+bun run compile-tests
 
 # Watch mode
-pnpm run watch-tests
+bun run watch-tests
 ```
 
 ### Writing Tests
@@ -379,8 +377,8 @@ Aim for:
 
 ### Before Submitting
 
-1. ✅ Run `pnpm run check-types` and `pnpm run check` and fix all issues
-2. ✅ Run `pnpm run test:bun` and `pnpm run test` and ensure all tests pass
+1. ✅ Run `bun run check-types` and `bun run check` and fix all issues
+2. ✅ Run `bun run test:bun` and `bun run test` and ensure all tests pass
 3. ✅ Update documentation if needed
 4. ✅ Add tests for new features
 5. ✅ Update CHANGELOG.md with your changes

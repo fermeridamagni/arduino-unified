@@ -14,6 +14,13 @@
     "vscode": ">=1.107.0",
     "node": ">=24.0.0"
   },
+  "packageManager": "bun@1.4.5",
+  "workspaces": [
+    "webview"
+  ],
+  "trustedDependencies": [
+    "protobufjs"
+  ],
   "categories": [
     "Programming Languages",
     "Debuggers",
@@ -819,32 +826,30 @@
     ]
   },
   "scripts": {
-    "vscode:prepublish": "pnpm run package",
-    "compile-webview": "cd webview && pnpm run build",
-    "compile": "pnpm run compile-webview && pnpm run check-types && pnpm run check && bun esbuild.ts",
-    "watch": "npm-run-all -p watch:*",
-    "watch:webview": "cd webview && pnpm run build --watch",
-    "watch:esbuild": "bun esbuild.ts --watch",
+    "vscode:prepublish": "bun run package",
+    "compile-webview": "bun run --filter webview build",
+    "compile": "bun run compile-webview && bun run check-types && bun run check && bun build.ts",
+    "watch": "bun run --parallel \"watch:*\"",
+    "watch:webview": "bun run --filter webview watch",
+    "watch:bundle": "bun build.ts --watch",
     "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
-    "package": "pnpm run compile-webview && pnpm run check-types && pnpm run check && bun esbuild.ts --production",
+    "package": "bun run compile-webview && bun run check-types && bun run check && bun build.ts --production",
     "compile-tests": "tsc -p . --outDir out",
     "watch-tests": "tsc -p . -w --outDir out",
-    "pretest": "pnpm run compile-tests && pnpm run compile && pnpm run check",
+    "pretest": "bun run compile-tests && bun run compile",
     "check-types": "tsc --noEmit",
     "test": "vscode-test",
-    "test:bun": "bun test test",
+    "test:bun": "bun test",
     "check": "ultracite check",
     "fix": "ultracite fix"
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.10",
     "@types/mocha": "^10.0.10",
-    "@types/node": "25.5.2",
+    "@types/node": "^25.5.2",
     "@types/vscode": "1.107.0",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.1.0",
-    "esbuild": "^0.28.2",
-    "npm-run-all": "^4.1.5",
     "typescript": "^6.0.3",
     "ultracite": "7.4.3"
   },

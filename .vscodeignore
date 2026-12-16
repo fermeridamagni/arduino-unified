@@ -14,12 +14,11 @@ webview/**
 docs/**
 .gitignore
 .gitattributes
-.npmrc
 biome.jsonc
 bunfig.toml
+bun.lock
+bun.lockb
 .vscodeignore
-pnpm-lock.yaml
-pnpm-workspace.yaml
 skills-lock.json
 **/tsconfig.json
 **/*.map

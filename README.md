@@ -354,9 +354,8 @@ Open **Board Manager** → **Manage Board URLs** to enable curated official pack
 
 ### Prerequisites
 
-- **Node.js** 24+ (`engines.node: >=24.0.0`)
-- **pnpm** 11.25+ (package management & workspace lockfiles)
-- **Bun** (used by `esbuild.ts` bundling and fast mocked unit tests)
+- **Bun** 1.4+ (package management, workspaces, `Bun.build` bundling, and fast mocked unit tests)
+- **Node.js** 24+ (`engines.node: >=24.0.0`, runtime for VS Code Extension Host integration tests & MCP bridge)
 - **VS Code** 1.107.0+
 
 ### Building from Source
@@ -366,25 +365,24 @@ Open **Board Manager** → **Manage Board URLs** to enable curated official pack
 git clone https://github.com/fermeridamagni/arduino-unified.git
 cd arduino-unified
 
-# Install root and webview dependencies
-pnpm install
-cd webview && pnpm install && cd ..
+# Install root and webview workspace dependencies
+bun install
 
 # Type-check, lint, and build the extension + webviews
-pnpm run compile
+bun run compile
 
 # Create a production build
-pnpm run package
+bun run package
 ```
 
 ### Running Tests
 
 ```bash
 # Fast mocked unit tests (Bun)
-pnpm run test:bun
+bun run test:bun
 
 # Full VS Code Extension Host integration tests
-pnpm run test
+bun run test
 ```
 
 ### Code Quality
@@ -393,13 +391,13 @@ This project uses [Ultracite](https://github.com/haydenbleasel/ultracite) (Biome
 
 ```bash
 # Type-check TypeScript
-pnpm run check-types
+bun run check-types
 
 # Check formatting & lint rules
-pnpm run check
+bun run check
 
 # Auto-fix formatting & lint issues
-pnpm run fix
+bun run fix
 ```
 
 ---
