@@ -60,8 +60,8 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may be repor
 
 ### Prerequisites
 
-- **Node.js** 18 or higher
-- **pnpm** 8 or higher (install via `npm install -g pnpm`)
+- **Bun** 1.4 or higher (package management, workspaces, `Bun.build` bundling, and fast mocked unit tests)
+- **Node.js** 24 or higher (`engines.node: >=24.0.0`, runtime for VS Code Extension Host integration tests)
 - **VS Code** 1.107.0 or higher
 - **Git**
 
@@ -82,16 +82,19 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may be repor
    git remote add upstream https://github.com/fermeridamagni/arduino-unified.git
    ```
 
-4. **Install dependencies**:
+4. **Install workspace dependencies** (root + `webview`):
 
    ```bash
-   pnpm install
+   bun install
    ```
 
-5. **Build the project**:
+5. **Build the project** (or start concurrent watch mode for live development):
 
    ```bash
-   pnpm run compile
+   bun run compile
+
+   # Or watch webview, Bun.build bundles, and tsc concurrently
+   bun run watch
    ```
 
 6. **Open in VS Code**:
@@ -100,7 +103,7 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may be repor
    code .
    ```
 
-7. **Press F5** to launch the Extension Development Host
+7. **Press F5** to launch the Extension Development Host (`.vscode/settings.json` sets `"npm.packageManager": "bun"` so the default `watch` pre-launch task runs `watch:tsc` and `watch:bundle` automatically via Bun)
 
 ---
 
@@ -164,22 +167,27 @@ chore(deps): update @grpc/grpc-js to 1.14.3
 
 2. **Make your changes**
 
-3. **Run code quality checks**:
+3. **Run type-checking and code quality checks**:
 
    ```bash
-   pnpm run check
+   bun run check-types
+   bun run check
    ```
 
-4. **Auto-fix issues**:
+4. **Auto-fix formatting & lint issues**:
 
    ```bash
-   pnpm run fix
+   bun run fix
    ```
 
 5. **Run tests**:
 
    ```bash
-   pnpm run test
+   # Fast mocked unit tests (Bun)
+   bun run test:bun
+
+   # Full VS Code Extension Host integration tests
+   bun run test
    ```
 
 6. **Commit your changes**:
@@ -206,13 +214,13 @@ chore(deps): update @grpc/grpc-js to 1.14.3
 
 ## 🎨 Coding Standards
 
-This project uses **[Ultracite](https://github.com/stackblitz/ultracite)**, a zero-config preset built on Biome for code quality enforcement.
+This project uses **[Ultracite](https://github.com/haydenbleasel/ultracite)**, a zero-config preset built on Biome for code quality enforcement.
 
 ### Quick Reference
 
-- **Check for issues**: `pnpm run check`
-- **Auto-fix issues**: `pnpm run fix`
-- **Diagnose setup**: `pnpm dlx ultracite doctor`
+- **Check for issues**: `bun run check`
+- **Auto-fix issues**: `bun run fix`
+- **Diagnose setup**: `bunx ultracite doctor`
 
 ### Core Principles
 
@@ -249,17 +257,44 @@ Write code that is **accessible, performant, type-safe, and maintainable**.
 
 ```txt
 src/
-├── boards/          # Board discovery and selection
-├── cli/             # Arduino CLI and gRPC client
-├── commands/        # VS Code command handlers
-├── config/          # Configuration management
-├── debug/           # Debugging support
-├── libraries/       # Library management
-├── monitor/         # Serial monitor and plotter
-├── platforms/       # Platform (core) management
-├── sketches/        # Sketch management
-├── ai/              # AI chat participant and tools
+├── ai/              # @arduino chat participant, 16 LM/MCP tools, MCP server & catalog,
+│                    # session registry, stdio bridge, multi-agent setup wizard, code actions
+├── analysis/        # ELF Flash/RAM symbol analyzer and build memory delta tracker
+├── boards/          # Board discovery, all-boards selector, FQBN config store, pinout parser
+├── cli/             # Arduino CLI daemon, downloader, gRPC client, and protobuf definitions
+├── commands/        # Compile, upload (including OTA), and LittleFS/SPIFFS filesystem uploader
+├── config/          # Settings accessors and arduino-cli.yaml config generator
+├── debug/           # Hardware debugging (cortex-debug) integration
+├── diagnostics/     # Environment & Connection Doctor and download cache cleaner
+├── environment/     # sketch.yaml profiles parser and cross-project environment sync
+├── format/          # clang-format document formatting provider
+├── language/        # Arduino Language Server + Clangd binary management and LSP client
+├── libraries/       # Library search, versioned install, ZIP/Git install, and dependency handling
+├── monitor/         # Serial monitor, Pro Serial Studio, uPlot plotter parser, crash decoder
+├── platforms/       # Board platform manager and curated Board Manager URL presets
+├── sketches/        # Sketch discovery, creation, archiving, and active-sketch resolution
+├── state/           # Centralized ExtensionStateStore, locks, and context keys
+├── tasks/           # Native VS Code `arduino` TaskProvider
+├── testing/         # AUnit / Unity serial Test Explorer runner
+├── toolchain/       # Cross-platform archive extraction and managed binary helpers
+├── views/           # Activity Bar sidebar TreeViews (Workspace, Actions, Examples, Devices)
+├── webview/         # Typed host↔webview protocol, state reducer, and WebviewProvider
 └── extension.ts     # Extension entry point
+
+skills/
+└── arduino-unified/ # Portable Agent Skill (SKILL.md + references/) for cross-agent workflows
+
+webview/
+├── package.json     # Webview workspace manifest (hoisted into root bun.lock)
+└── src/
+    ├── components/  # Shared React components (package manager)
+    └── panels/      # Library Explorer, Platform Manager, Serial Studio, Serial Plotter,
+                     # Memory Analyzer, and Board Pinout Inspector
+
+build.ts             # Bun.build bundler producing dist/extension.js and dist/mcp-bridge.js
+bun.lock             # Single deterministic workspace lockfile (root + webview)
+bunfig.toml          # Bun test configuration preloading test/mocks/vscode.mock.ts
+test/                # Top-level unit and VS Code integration tests (+ mocks/vscode.mock.ts)
 ```
 
 ### Naming Conventions
@@ -298,38 +333,39 @@ async function compileSketch(options: CompileOptions): Promise<CompileResult> {
 ### Running Tests
 
 ```bash
-# Run all tests
-pnpm run test
+# Run fast mocked unit tests via Bun
+bun run test:bun
 
-# Compile tests
-pnpm run compile-tests
+# Run full VS Code Extension Host integration tests
+bun run test
+
+# Compile tests only
+bun run compile-tests
 
 # Watch mode
-pnpm run watch-tests
+bun run watch-tests
 ```
 
 ### Writing Tests
 
-Tests are located in the `src/test/` directory and use Mocha as the test framework.
+Tests live in the top-level `test/` directory and use Mocha's TDD globals (`suite`, `test`, `setup`, `teardown`) with `node:assert/strict` so the exact same files run under **both** Bun's fast mocked test runner (`bun run test:bun`, preloading `test/mocks/vscode.mock.ts` via `bunfig.toml`) and full VS Code Extension Host integration tests (`bun run test` via `@vscode/test-cli`).
 
 Example test structure:
 
 ```typescript
-import * as assert from "node:assert";
-import { describe, it } from "mocha";
+import * as assert from "node:assert/strict";
 
-describe("BoardDiscoveryService", () => {
-  it("should detect connected boards", async () => {
-    // Test implementation
+suite("BoardDiscoveryService", () => {
+  test("detects connected boards", async () => {
     const boards = await discoveryService.listBoards();
     assert.ok(boards.length > 0);
   });
 
-  it("should emit events on board connection", (done) => {
-    discoveryService.on("add", (board) => {
-      assert.ok(board.port);
-      done();
+  test("emits events on board connection", async () => {
+    const discovered = await new Promise<{ port: string }>((resolve) => {
+      discoveryService.once("add", resolve);
     });
+    assert.ok(discovered.port);
   });
 });
 ```
@@ -351,8 +387,8 @@ Aim for:
 
 ### Before Submitting
 
-1. ✅ Run `pnpm run check` and fix all issues
-2. ✅ Run `pnpm run test` and ensure all tests pass
+1. ✅ Run `bun run check-types` and `bun run check` and fix all issues
+2. ✅ Run `bun run test:bun` and `bun run test` and ensure all tests pass
 3. ✅ Update documentation if needed
 4. ✅ Add tests for new features
 5. ✅ Update CHANGELOG.md with your changes
@@ -421,13 +457,14 @@ A clear and concise description of what you expected to happen.
 If applicable, add screenshots to help explain your problem.
 
 **Environment:**
- - OS: [e.g., macOS 13.4, Windows 11, Ubuntu 22.04]
- - VS Code Version: [e.g., 1.85.0]
- - Extension Version: [e.g., 0.0.1]
- - Arduino CLI Version: [from extension output]
+ - OS: [e.g., macOS 15, Windows 11, Ubuntu 24.04]
+ - VS Code Version: [e.g., 1.107.0]
+ - Extension Version: [e.g., 1.2.0]
+ - Arduino CLI Version: [from Environment Doctor or extension output]
 
 **Logs**
 Include relevant logs from:
+- `Arduino Unified: Run Environment & Connection Doctor` (sanitized Markdown report)
 - Arduino Unified Output channel
 - VS Code Developer Console (Help > Toggle Developer Tools)
 
@@ -475,6 +512,7 @@ Looking for a place to start? Check out issues labeled:
 ### Documentation
 
 - [VS Code Extension API](https://code.visualstudio.com/api)
+- [Bun Documentation](https://bun.sh/docs)
 - [Arduino CLI Documentation](https://arduino.github.io/arduino-cli/)
 - [gRPC Documentation](https://grpc.io/docs/)
 - [TypeScript Handbook](https://www.typescriptlang.org/docs/)

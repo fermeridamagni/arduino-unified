@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import * as vscode from "vscode";
 import type { BoardConfigStore } from "../boards/config-store";
 import type { BoardSelector } from "../boards/selector";
@@ -6,6 +7,7 @@ import type { ArduinoSettings } from "../config/settings";
 import type { ArduinoLanguageServer } from "../language/server";
 import {
   ensureSketchMainFile,
+  resolveActiveSketchDir,
   validateBoardAndPortSelection,
 } from "../sketches/sketch-service";
 import {
@@ -14,21 +16,57 @@ import {
 } from "../state/extension-state";
 
 /**
- * Parsed compile error with file location.
+ * Related location/note attached to a compiler diagnostic (e.g. include chain or gcc note).
  */
-interface CompileError {
+export interface CompileDiagnosticRelated {
   column: number;
   file: string;
   line: number;
   message: string;
+}
+
+/**
+ * Parsed compile error with file location and optional related notes/context.
+ */
+export interface CompileError {
+  column: number;
+  file: string;
+  line: number;
+  message: string;
+  related?: CompileDiagnosticRelated[];
   severity: vscode.DiagnosticSeverity;
 }
 
 /**
- * Compile result with memory usage info.
+ * Raw structured diagnostic emitted by Arduino CLI `BuilderResult.diagnostics`.
+ */
+export interface RawBuilderDiagnostic {
+  column?: number | string;
+  context?: Array<{
+    column?: number | string;
+    file?: string;
+    line?: number | string;
+    message?: string;
+  }>;
+  file?: string;
+  line?: number | string;
+  message?: string;
+  notes?: Array<{
+    column?: number | string;
+    file?: string;
+    line?: number | string;
+    message?: string;
+  }>;
+  severity?: string;
+}
+
+/**
+ * Compile result with memory usage, build properties, and libraries metadata.
  */
 export interface CompileResult {
   buildPath?: string;
+  buildProperties?: string[];
+  cancelled?: boolean;
   errors: CompileError[];
   executableSectionsSize?: Array<{
     name: string;
@@ -37,8 +75,26 @@ export interface CompileResult {
   }>;
   missingPlatformId?: string;
   success: boolean;
-  usedLibraries?: Array<{ name: string; version: string }>;
+  usedLibraries?: Array<{ installDir?: string; name: string; version: string }>;
 }
+
+/**
+ * Options for invoking `compileSketch` programmatically.
+ */
+export interface CompileSketchOptions {
+  clean?: boolean;
+  exportBinary?: boolean;
+  fqbnOverride?: string;
+  optimizeForDebug?: boolean;
+  /** Suppresses modal/toast completion notifications (useful for tasks/AI tools). */
+  silent?: boolean;
+  sketchPathOverride?: string;
+  /** Used when called inside an already-locked parent operation (e.g. auto-verify in upload). */
+  skipExclusiveLock?: boolean;
+}
+
+const COMPILER_ERROR_PATTERN =
+  /^(.+?):(\d+):(\d+):\s*(error|warning|note):\s*(.+)$/gm;
 
 /**
  * Registers compile-related commands.
@@ -90,70 +146,360 @@ export function registerCompileCommands(
 }
 
 /**
- * Compiles the current sketch with progress reporting.
+ * Synchronizes dirty editor buffers inside `sketchDir` before compiling:
+ * - When `saveBeforeCompile` is true, saves modified sketch files to disk.
+ * - When false, returns a `source_override` map (relative POSIX paths -> buffer text)
+ *   so Arduino CLI compiles the unsaved in-memory code instead of stale files on disk.
  */
-async function compileSketch(
-  client: ArduinoGrpcClient,
-  selector: BoardSelector,
-  configStore: BoardConfigStore,
-  settings: ArduinoSettings,
-  outputChannel: vscode.OutputChannel,
-  diagnosticCollection: vscode.DiagnosticCollection,
-  languageServer?: ArduinoLanguageServer,
-  options?: { exportBinary?: boolean },
-  stateStore?: ExtensionStateStore
-): Promise<CompileResult | null> {
-  if (stateStore) {
-    try {
-      await stateStore.waitUntilCliReady();
-    } catch (error) {
-      const friendly = formatFriendlyError(error);
-      await vscode.window.showErrorMessage(friendly.message);
-      return null;
+export async function collectSourceOverrides(
+  sketchDir: string,
+  saveBeforeCompile: boolean,
+  documents: readonly vscode.TextDocument[] = vscode.workspace.textDocuments ??
+    []
+): Promise<Record<string, string>> {
+  const overrides: Record<string, string> = {};
+  const resolvedSketchDir = path.resolve(sketchDir);
+
+  for (const doc of documents) {
+    if (!doc.isDirty || doc.isUntitled) {
+      continue;
+    }
+    const resolvedDocPath = path.resolve(doc.fileName);
+    const rel = path.relative(resolvedSketchDir, resolvedDocPath);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+      continue;
+    }
+
+    if (saveBeforeCompile) {
+      try {
+        await doc.save();
+      } catch {
+        // Fall back to source_override if saving fails (e.g., read-only file)
+        overrides[rel.split(path.sep).join("/")] = doc.getText();
+      }
+    } else {
+      overrides[rel.split(path.sep).join("/")] = doc.getText();
     }
   }
-  const selection = selector.getSelection();
 
-  if (
-    !(await validateBoardAndPortSelection(selection, { requirePort: false }))
-  ) {
-    return null;
+  return overrides;
+}
+
+function mapDiagnosticSeverity(severity?: string): vscode.DiagnosticSeverity {
+  const normalized = (severity ?? "").toLowerCase();
+  if (normalized === "error" || normalized === "fatal") {
+    return vscode.DiagnosticSeverity.Error;
+  }
+  if (normalized === "warning") {
+    return vscode.DiagnosticSeverity.Warning;
+  }
+  return vscode.DiagnosticSeverity.Information;
+}
+
+function extractRelatedLocations(
+  entries:
+    | Array<{
+        column?: number | string;
+        file?: string;
+        line?: number | string;
+        message?: string;
+      }>
+    | undefined
+): CompileDiagnosticRelated[] {
+  const related: CompileDiagnosticRelated[] = [];
+  for (const item of entries ?? []) {
+    if (item.file && item.message) {
+      related.push({
+        file: item.file,
+        line: Math.max(1, Number(item.line ?? 1)),
+        column: Math.max(1, Number(item.column ?? 1)),
+        message: item.message,
+      });
+    }
+  }
+  return related;
+}
+
+/**
+ * Converts structured `BuilderResult.diagnostics` into `CompileError` entries
+ * preserving include-chain `context` and compiler `notes` as related info.
+ */
+export function convertBuilderDiagnostics(
+  rawDiagnostics: RawBuilderDiagnostic[] | undefined,
+  fallbackFile?: string
+): CompileError[] {
+  if (!Array.isArray(rawDiagnostics) || rawDiagnostics.length === 0) {
+    return [];
   }
 
-  const sketchPath = getSketchPath();
-  if (!sketchPath) {
-    await vscode.window.showErrorMessage(
-      "No sketch file open. Open an .ino file first."
+  const results: CompileError[] = [];
+  for (const diag of rawDiagnostics) {
+    const file = diag.file || fallbackFile || "";
+    if (!(file && diag.message)) {
+      continue;
+    }
+
+    const related = [
+      ...extractRelatedLocations(diag.context),
+      ...extractRelatedLocations(diag.notes),
+    ];
+
+    results.push({
+      file,
+      line: Math.max(1, Number(diag.line ?? 1)),
+      column: Math.max(1, Number(diag.column ?? 1)),
+      message: diag.message,
+      severity: mapDiagnosticSeverity(diag.severity),
+      related: related.length > 0 ? related : undefined,
+    });
+  }
+
+  return results;
+}
+
+/**
+ * Extracts normalized executable section sizes from a `CompileResponse.result`.
+ */
+function extractExecutableSections(
+  raw: unknown
+): Array<{ maxSize: number; name: string; size: number }> | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  return raw.map((section: Record<string, unknown>) => ({
+    name: String(section.name ?? ""),
+    size: Number(section.size ?? 0),
+    maxSize: Number(section.maxSize ?? section.max_size ?? 0),
+  }));
+}
+
+/**
+ * Extracts normalized `usedLibraries` metadata from a `CompileResponse.result`.
+ */
+function extractUsedLibraries(
+  raw: unknown
+): Array<{ installDir?: string; name: string; version: string }> | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  return raw
+    .map((lib: Record<string, unknown>) => ({
+      name: String(lib.name ?? ""),
+      version: String(lib.version ?? ""),
+      installDir: (lib.installDir ?? lib.install_dir) as string | undefined,
+    }))
+    .filter((lib) => Boolean(lib.name));
+}
+
+/**
+ * Extracts normalized `boardPlatform` reference from a `CompileResponse.result`.
+ */
+function extractBoardPlatform(raw: unknown):
+  | {
+      id: string;
+      installDir?: string;
+      packageUrl?: string;
+      version: string;
+    }
+  | undefined {
+  if (!raw || typeof raw !== "object") {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  const id = String(obj.id ?? "");
+  if (!id) {
+    return undefined;
+  }
+  return {
+    id,
+    version: String(obj.version ?? ""),
+    installDir: (obj.installDir ?? obj.install_dir) as string | undefined,
+    packageUrl: (obj.packageUrl ?? obj.package_url) as string | undefined,
+  };
+}
+
+/**
+ * Logs section sizes and records successful build artifacts/metadata into state.
+ */
+function finalizeSuccessfulCompile(params: {
+  compileResult: Record<string, unknown>;
+  expectedMainFile: string;
+  fqbn: string;
+  languageServer?: ArduinoLanguageServer;
+  outputChannel: vscode.OutputChannel;
+  sketchDir: string;
+  stateStore?: ExtensionStateStore;
+  stderrBuffer: string;
+}): CompileResult {
+  const {
+    compileResult,
+    expectedMainFile,
+    fqbn,
+    languageServer,
+    outputChannel,
+    sketchDir,
+    stateStore,
+    stderrBuffer,
+  } = params;
+
+  const structured = convertBuilderDiagnostics(
+    compileResult.diagnostics as RawBuilderDiagnostic[] | undefined,
+    expectedMainFile
+  );
+  const errors =
+    structured.length > 0 ? structured : parseCompileErrors(stderrBuffer);
+
+  const sections = extractExecutableSections(
+    compileResult.executableSectionsSize ??
+      compileResult.executable_sections_size
+  );
+  const usedLibraries = extractUsedLibraries(
+    compileResult.usedLibraries ?? compileResult.used_libraries
+  );
+  const buildProperties = (compileResult.buildProperties ??
+    compileResult.build_properties) as string[] | undefined;
+  const boardPlatform = extractBoardPlatform(
+    compileResult.boardPlatform ?? compileResult.board_platform
+  );
+
+  if (sections) {
+    outputChannel.appendLine("");
+    for (const section of sections) {
+      const percent =
+        section.maxSize > 0
+          ? Math.round((section.size / section.maxSize) * 100)
+          : 0;
+      outputChannel.appendLine(
+        `${section.name}: ${section.size} bytes (${percent}% of ${section.maxSize} bytes)`
+      );
+    }
+  }
+
+  outputChannel.appendLine("");
+  outputChannel.appendLine("✅ Compilation successful");
+
+  const buildPath = (compileResult.buildPath ?? compileResult.build_path) as
+    | string
+    | undefined;
+  if (buildPath) {
+    languageServer?.notifyBuildCompleted(buildPath);
+  }
+
+  stateStore?.setLastBuild({
+    sketchDir,
+    fqbn,
+    buildPath,
+    timestamp: Date.now(),
+    success: true,
+    usedLibraries,
+    executableSectionsSize: sections,
+    buildProperties,
+    boardPlatform,
+  });
+
+  return {
+    success: true,
+    buildPath,
+    buildProperties,
+    usedLibraries,
+    executableSectionsSize: sections,
+    errors,
+  };
+}
+
+/**
+ * Displays post-compile user notifications when not running in silent mode.
+ */
+async function showCompileOutcomeNotification(
+  result: CompileResult,
+  outputChannel: vscode.OutputChannel
+): Promise<void> {
+  if (result.cancelled) {
+    await vscode.window.showInformationMessage("Compilation cancelled.");
+    return;
+  }
+  if (result.success) {
+    await vscode.window.showInformationMessage("Compilation successful!");
+    return;
+  }
+  if (result.missingPlatformId) {
+    const action = await vscode.window.showErrorMessage(
+      `Platform '${result.missingPlatformId}' is not installed. Install it to compile for this board.`,
+      "Install Platform",
+      "Show Output"
     );
-    return null;
+    if (action === "Install Platform") {
+      await vscode.commands.executeCommand("arduinoUnified.installPlatform");
+    } else if (action === "Show Output") {
+      outputChannel.show();
+    }
+    return;
   }
-
-  // Clear previous diagnostics
-  diagnosticCollection.clear();
-
-  const sketchValidation = await ensureSketchMainFile(sketchPath, "compile");
-  if (!sketchValidation) {
-    return null;
+  const action = await vscode.window.showErrorMessage(
+    "Compilation failed. See output for details.",
+    "Show Output"
+  );
+  if (action === "Show Output") {
+    outputChannel.show();
   }
+}
 
-  const sketchDir = sketchValidation.sketchDir;
-  const fqbn = configStore.getFqbnWithOptions(selection.fqbn ?? "");
+/**
+ * Executes the gRPC compile stream inside a cancellable VS Code progress notification.
+ */
+async function runCompileStream(params: {
+  boardLabel: string;
+  client: ArduinoGrpcClient;
+  expectedMainFile: string;
+  fqbn: string;
+  languageServer?: ArduinoLanguageServer;
+  options?: CompileSketchOptions;
+  outputChannel: vscode.OutputChannel;
+  settings: ArduinoSettings;
+  sketchDir: string;
+  stateStore?: ExtensionStateStore;
+}): Promise<CompileResult> {
+  const {
+    boardLabel,
+    client,
+    expectedMainFile,
+    fqbn,
+    languageServer,
+    options,
+    outputChannel,
+    settings,
+    sketchDir,
+    stateStore,
+  } = params;
+
+  const sourceOverride = await collectSourceOverrides(
+    sketchDir,
+    settings.compileSaveBeforeCompile
+  );
 
   outputChannel.show(true);
   outputChannel.appendLine("");
   outputChannel.appendLine("─".repeat(60));
   outputChannel.appendLine(`Compiling sketch: ${sketchDir}`);
-  outputChannel.appendLine(`Board: ${selection.board?.name ?? fqbn}`);
+  outputChannel.appendLine(`Board: ${boardLabel}`);
+  if (Object.keys(sourceOverride).length > 0) {
+    outputChannel.appendLine(
+      `Using in-memory overrides for ${Object.keys(sourceOverride).length} unsaved file(s)`
+    );
+  }
   outputChannel.appendLine("─".repeat(60));
 
-  const result = await vscode.window.withProgress(
+  return vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
-      title: `Compiling for ${selection.board?.name ?? fqbn}...`,
-      cancellable: false,
+      title: `Compiling for ${boardLabel}...`,
+      cancellable: true,
     },
-    async (progress) => {
-      const errors: CompileError[] = [];
+    async (progress, token) => {
+      const abortController = new AbortController();
+      const cancelSub = token.onCancellationRequested(() => {
+        abortController.abort();
+      });
       let stderrBuffer = "";
 
       try {
@@ -164,7 +510,11 @@ async function compileSketch(
             verbose: settings.compileVerbose,
             warnings: settings.compileWarnings,
             exportDir: options?.exportBinary ? sketchDir : undefined,
-            optimizeForDebug: settings.compileOptimizeForDebug,
+            optimizeForDebug:
+              options?.optimizeForDebug ?? settings.compileOptimizeForDebug,
+            clean: options?.clean,
+            sourceOverride,
+            signal: abortController.signal,
           },
           (data) => {
             const msg = data as { type: string; text: string };
@@ -177,98 +527,166 @@ async function compileSketch(
           }
         );
 
-        // Parse errors from stderr
-        const parsedErrors = parseCompileErrors(stderrBuffer);
-        errors.push(...parsedErrors);
-
-        // Extract memory usage
-        const sections = compileResult.executableSectionsSize as
-          | Array<{ name: string; size: number; maxSize: number }>
-          | undefined;
-
-        if (sections) {
-          outputChannel.appendLine("");
-          for (const section of sections) {
-            const percent =
-              section.maxSize > 0
-                ? Math.round((section.size / section.maxSize) * 100)
-                : 0;
-            outputChannel.appendLine(
-              `${section.name}: ${section.size} bytes (${percent}% of ${section.maxSize} bytes)`
-            );
-          }
-        }
-
-        outputChannel.appendLine("");
-        outputChannel.appendLine("✅ Compilation successful");
-
+        const finalized = finalizeSuccessfulCompile({
+          compileResult,
+          expectedMainFile,
+          fqbn,
+          languageServer,
+          outputChannel,
+          sketchDir,
+          stateStore,
+          stderrBuffer,
+        });
         progress.report({ message: "Done!" });
-
-        // Tell ALS the full build finished so it refreshes library discovery
-        // from the build output (same flow as Arduino IDE's Verify).
-        const buildPath = compileResult.buildPath as string | undefined;
-        if (buildPath) {
-          languageServer?.notifyBuildCompleted(buildPath);
+        return finalized;
+      } catch (error) {
+        const isCancelled =
+          abortController.signal.aborted ||
+          (error instanceof Error &&
+            error.message.includes("Operation cancelled"));
+        if (isCancelled) {
+          outputChannel.appendLine("");
+          outputChannel.appendLine("⚠️ Compilation cancelled");
+          return { success: false, cancelled: true, errors: [] };
         }
 
-        return {
-          success: true,
-          buildPath,
-          usedLibraries: compileResult.usedLibraries as
-            | Array<{ name: string; version: string }>
-            | undefined,
-          executableSectionsSize: sections,
-          errors,
-        };
-      } catch (error) {
-        const parsedErrors = parseCompileErrors(stderrBuffer);
-        errors.push(...parsedErrors);
-
+        const errors = parseCompileErrors(stderrBuffer);
         const friendly = formatFriendlyError(error);
         const message = error instanceof Error ? error.message : String(error);
         outputChannel.appendLine("");
         outputChannel.appendLine(`❌ Compilation failed: ${message}`);
+
+        stateStore?.setLastBuild({
+          sketchDir,
+          fqbn,
+          timestamp: Date.now(),
+          success: false,
+        });
 
         return {
           success: false,
           errors,
           missingPlatformId: friendly.missingPlatformId,
         };
+      } finally {
+        cancelSub.dispose();
       }
     }
   );
+}
 
-  // Apply diagnostics
+/**
+ * Compiles the current sketch with progress reporting, exclusive locking,
+ * cancellation support, dirty-buffer syncing, and structured diagnostics.
+ */
+async function compileSketch(
+  client: ArduinoGrpcClient,
+  selector: BoardSelector,
+  configStore: BoardConfigStore,
+  settings: ArduinoSettings,
+  outputChannel: vscode.OutputChannel,
+  diagnosticCollection: vscode.DiagnosticCollection,
+  languageServer?: ArduinoLanguageServer,
+  options?: CompileSketchOptions,
+  stateStore?: ExtensionStateStore
+): Promise<CompileResult | null> {
+  if (stateStore) {
+    try {
+      await stateStore.waitUntilCliReady();
+    } catch (error) {
+      const friendly = formatFriendlyError(error);
+      if (!options?.silent) {
+        await vscode.window.showErrorMessage(friendly.message);
+      }
+      return null;
+    }
+  }
+
+  const selection = selector.getSelection();
+  const effectiveBaseFqbn = options?.fqbnOverride ?? selection.fqbn;
+
+  if (
+    !(await validateBoardAndPortSelection(
+      { fqbn: effectiveBaseFqbn, portAddress: selection.portAddress },
+      { requirePort: false }
+    ))
+  ) {
+    return null;
+  }
+
+  const sketchPath =
+    options?.sketchPathOverride ??
+    (await resolveActiveSketchDir({
+      currentSketchDir: languageServer?.getCurrentSketchDir(),
+    })) ??
+    getSketchPath();
+
+  if (!sketchPath) {
+    if (!options?.silent) {
+      await vscode.window.showErrorMessage(
+        "No sketch file open. Open an .ino file first."
+      );
+    }
+    return null;
+  }
+
+  diagnosticCollection.clear();
+
+  const sketchValidation = await ensureSketchMainFile(sketchPath, "compile");
+  if (!sketchValidation) {
+    return null;
+  }
+
+  const sketchDir = sketchValidation.sketchDir;
+  const fqbn = options?.fqbnOverride
+    ? options.fqbnOverride
+    : configStore.getFqbnWithOptions(selection.fqbn ?? "");
+  const boardLabel = selection.board?.name ?? fqbn;
+
+  const executeCompile = () =>
+    runCompileStream({
+      boardLabel,
+      client,
+      expectedMainFile: sketchValidation.expectedMainFile,
+      fqbn,
+      languageServer,
+      options,
+      outputChannel,
+      settings,
+      sketchDir,
+      stateStore,
+    });
+
+  let result: CompileResult;
+  try {
+    if (stateStore && !options?.skipExclusiveLock) {
+      result = await stateStore.runExclusiveOperation(
+        "compiling",
+        path.basename(sketchDir),
+        executeCompile
+      );
+    } else {
+      result = await executeCompile();
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!options?.silent) {
+      await vscode.window.showWarningMessage(message);
+    }
+    return null;
+  }
+
   applyDiagnostics(result.errors, diagnosticCollection);
 
-  if (result.success) {
-    await vscode.window.showInformationMessage("Compilation successful!");
-  } else if (result.missingPlatformId) {
-    const action = await vscode.window.showErrorMessage(
-      `Platform '${result.missingPlatformId}' is not installed. Install it to compile for this board.`,
-      "Install Platform",
-      "Show Output"
-    );
-    if (action === "Install Platform") {
-      await vscode.commands.executeCommand("arduinoUnified.installPlatform");
-    } else if (action === "Show Output") {
-      outputChannel.show();
-    }
-  } else {
-    const action = await vscode.window.showErrorMessage(
-      "Compilation failed. See output for details.",
-      "Show Output"
-    );
-    if (action === "Show Output") {
-      outputChannel.show();
-    }
+  if (!options?.silent) {
+    await showCompileOutcomeNotification(result, outputChannel);
   }
 
   return result;
 }
 
 /**
- * Returns the path to the current sketch (.ino file).
+ * Fallback helper returning the path to the current sketch (.ino file or folder).
  */
 function getSketchPath(): string | null {
   const editor = vscode.window.activeTextEditor;
@@ -279,13 +697,11 @@ function getSketchPath(): string | null {
     return editor.document.fileName;
   }
 
-  // Check workspace for .ino files
   const workspaceFolders = vscode.workspace.workspaceFolders;
-  if (!workspaceFolders) {
+  if (!workspaceFolders?.length) {
     return null;
   }
 
-  // Return the workspace folder path (sketch folder)
   return workspaceFolders[0].uri.fsPath;
 }
 
@@ -295,16 +711,18 @@ function getSketchPath(): string | null {
  */
 function parseCompileErrors(stderr: string): CompileError[] {
   const errors: CompileError[] = [];
-  const errorPattern = /^(.+?):(\d+):(\d+):\s*(error|warning|note):\s*(.+)$/gm;
+  COMPILER_ERROR_PATTERN.lastIndex = 0;
 
-  let match: RegExpExecArray | null;
-  while ((match = errorPattern.exec(stderr)) !== null) {
-    const severity =
-      match[4] === "error"
-        ? vscode.DiagnosticSeverity.Error
-        : match[4] === "warning"
-          ? vscode.DiagnosticSeverity.Warning
-          : vscode.DiagnosticSeverity.Information;
+  let match = COMPILER_ERROR_PATTERN.exec(stderr);
+  while (match !== null) {
+    let severity: vscode.DiagnosticSeverity;
+    if (match[4] === "error") {
+      severity = vscode.DiagnosticSeverity.Error;
+    } else if (match[4] === "warning") {
+      severity = vscode.DiagnosticSeverity.Warning;
+    } else {
+      severity = vscode.DiagnosticSeverity.Information;
+    }
 
     errors.push({
       file: match[1],
@@ -313,13 +731,14 @@ function parseCompileErrors(stderr: string): CompileError[] {
       message: match[5],
       severity,
     });
+    match = COMPILER_ERROR_PATTERN.exec(stderr);
   }
 
   return errors;
 }
 
 /**
- * Applies parsed compile errors as VSCode diagnostics.
+ * Applies parsed compile errors as VSCode diagnostics, including related notes/context.
  */
 function applyDiagnostics(
   errors: CompileError[],
@@ -348,6 +767,22 @@ function applyDiagnostics(
       error.severity
     );
     diagnostic.source = "Arduino";
+
+    if (error.related?.length) {
+      diagnostic.relatedInformation = error.related.map((rel) => {
+        const relRange = new vscode.Range(
+          Math.max(0, rel.line - 1),
+          Math.max(0, rel.column - 1),
+          Math.max(0, rel.line - 1),
+          Number.MAX_SAFE_INTEGER
+        );
+        return new vscode.DiagnosticRelatedInformation(
+          new vscode.Location(vscode.Uri.file(rel.file), relRange),
+          rel.message
+        );
+      });
+    }
+
     diagnosticMap.get(key)?.push(diagnostic);
   }
 
@@ -356,4 +791,4 @@ function applyDiagnostics(
   }
 }
 
-export { compileSketch, getSketchPath };
+export { compileSketch, getSketchPath, parseCompileErrors };

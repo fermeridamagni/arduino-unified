@@ -22,7 +22,8 @@ export type OperationKind =
   | "uninstalling-platform"
   | "installing-library"
   | "uninstalling-library"
-  | "updating-index";
+  | "updating-index"
+  | "syncing-environment";
 
 /**
  * Connection state of the Arduino Serial Monitor stream.
@@ -35,6 +36,48 @@ export type SerialMonitorStatus =
   | "error";
 
 /**
+ * Snapshot of the most recent compile output for downstream features
+ * (memory gauges, crash decoder, environment snapshot, sidebar, AI context).
+ */
+export interface LastBuildInfo {
+  boardPlatform?: {
+    id: string;
+    installDir?: string;
+    packageUrl?: string;
+    version: string;
+  };
+  buildPath?: string;
+  buildProperties?: string[];
+  executableSectionsSize?: Array<{
+    maxSize: number;
+    name: string;
+    size: number;
+  }>;
+  fqbn: string;
+  sketchDir: string;
+  success: boolean;
+  timestamp: number;
+  usedLibraries?: Array<{
+    installDir?: string;
+    name: string;
+    version: string;
+  }>;
+}
+
+/**
+ * Summary of the active project's environment sync status for Sidebar & AI.
+ */
+export interface EnvironmentSummaryState {
+  activeProfile?: string;
+  hasManifest: boolean;
+  manifestPath?: string;
+  missingCount: number;
+  sketchDir?: string;
+  summary?: string;
+  synced: boolean;
+}
+
+/**
  * Immutable snapshot of core extension runtime state.
  */
 export interface ExtensionState {
@@ -42,7 +85,9 @@ export interface ExtensionState {
     message?: string;
     status: CliStatus;
   };
+  environment?: EnvironmentSummaryState;
   languageServerRunning: boolean;
+  lastBuild?: LastBuildInfo;
   operation: {
     kind: OperationKind;
     message?: string;
@@ -140,10 +185,47 @@ export class ExtensionStateStore implements vscode.Disposable {
   getState(): Readonly<ExtensionState> {
     return {
       cli: { ...this.state.cli },
+      environment: this.state.environment
+        ? { ...this.state.environment }
+        : undefined,
       languageServerRunning: this.state.languageServerRunning,
+      lastBuild: this.state.lastBuild ? { ...this.state.lastBuild } : undefined,
       operation: { ...this.state.operation },
       serialMonitor: { ...this.state.serialMonitor },
     };
+  }
+
+  /**
+   * Updates the tracked project environment sync summary and context key.
+   */
+  setEnvironmentState(env: EnvironmentSummaryState | undefined): void {
+    this.state = {
+      ...this.state,
+      environment: env ? { ...env } : undefined,
+    };
+    this.setContextSafe(
+      "arduinoUnified.environmentHasMissing",
+      Boolean(env && env.missingCount > 0)
+    );
+    this.emitChange();
+  }
+
+  /**
+   * Records the most recent compile build result for reuse across views and tools.
+   */
+  setLastBuild(info: LastBuildInfo): void {
+    this.state = {
+      ...this.state,
+      lastBuild: { ...info },
+    };
+    this.emitChange();
+  }
+
+  /**
+   * Returns the latest recorded build info, if any.
+   */
+  getLastBuild(): LastBuildInfo | undefined {
+    return this.state.lastBuild ? { ...this.state.lastBuild } : undefined;
   }
 
   /**

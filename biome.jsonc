@@ -2,7 +2,7 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "extends": ["ultracite/biome/core"],
   "files": {
-    "includes": ["src/**", "test/**", "!**/.agents", "!.agents"]
+    "includes": ["src/**", "test/**", "build.ts", "!**/.agents", "!.agents"]
   },
   "linter": {
     "rules": {

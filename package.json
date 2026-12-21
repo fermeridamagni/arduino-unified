@@ -14,6 +14,13 @@
     "vscode": ">=1.107.0",
     "node": ">=24.0.0"
   },
+  "packageManager": "bun@1.4.5",
+  "workspaces": [
+    "webview"
+  ],
+  "trustedDependencies": [
+    "protobufjs"
+  ],
   "categories": [
     "Programming Languages",
     "Debuggers",
@@ -29,7 +36,10 @@
     "esp32",
     "esp8266",
     "avr",
-    "hardware"
+    "hardware",
+    "mcp",
+    "ai",
+    "agent-skills"
   ],
   "activationEvents": [
     "onLanguage:ino",
@@ -71,6 +81,11 @@
         "title": "Arduino Unified: Select Port"
       },
       {
+        "command": "arduinoUnified.configureBoardOptions",
+        "title": "Arduino Unified: Configure Board Options",
+        "icon": "$(settings-gear)"
+      },
+      {
         "command": "arduinoUnified.newSketch",
         "title": "Arduino Unified: New Sketch",
         "icon": "$(new-file)"
@@ -91,6 +106,21 @@
         "command": "arduinoUnified.openSerialMonitor",
         "title": "Arduino Unified: Open Serial Monitor",
         "icon": "$(plug)"
+      },
+      {
+        "command": "arduinoUnified.openSerialStudio",
+        "title": "Arduino Unified: Open Serial Studio",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "arduinoUnified.openSerialPlotter",
+        "title": "Arduino Unified: Open Serial Plotter",
+        "icon": "$(graph-line)"
+      },
+      {
+        "command": "arduinoUnified.resetBoard",
+        "title": "Arduino Unified: Reset Board (DTR/RTS)",
+        "icon": "$(debug-restart)"
       },
       {
         "command": "arduinoUnified.closeSerialMonitor",
@@ -120,6 +150,76 @@
       {
         "command": "arduinoUnified.showOutput",
         "title": "Arduino Unified: Show Output"
+      },
+      {
+        "command": "arduinoUnified.selectProfile",
+        "title": "Arduino Unified: Select Build Profile (sketch.yaml)",
+        "icon": "$(layers)"
+      },
+      {
+        "command": "arduinoUnified.snapshotEnvironment",
+        "title": "Arduino Unified: Save Current Environment to sketch.yaml",
+        "icon": "$(save-all)"
+      },
+      {
+        "command": "arduinoUnified.checkEnvironment",
+        "title": "Arduino Unified: Check & Sync Project Environment",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "arduinoUnified.installMissingEnvironment",
+        "title": "Arduino Unified: Install All Missing Project Dependencies",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "arduinoUnified.refreshSidebar",
+        "title": "Arduino Unified: Refresh Sidebar",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "arduinoUnified.copyExampleToSketch",
+        "title": "Copy Example to New Sketch",
+        "icon": "$(files)"
+      },
+      {
+        "command": "arduinoUnified.openMonitorForDevice",
+        "title": "Open Serial Monitor for Device",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "arduinoUnified.runDoctor",
+        "title": "Arduino Unified: Run Environment & Connection Doctor",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "arduinoUnified.cleanDownloadCache",
+        "title": "Arduino Unified: Clean Download Cache",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "arduinoUnified.inspectMemoryUsage",
+        "title": "Arduino Unified: Inspect Memory Usage (ELF Analyzer)",
+        "icon": "$(pie-chart)"
+      },
+      {
+        "command": "arduinoUnified.uploadFilesystem",
+        "title": "Arduino Unified: Upload Filesystem Image (LittleFS / SPIFFS)",
+        "icon": "$(database)"
+      },
+      {
+        "command": "arduinoUnified.showBoardPinout",
+        "title": "Arduino Unified: Show Board Pinout & Reference",
+        "icon": "$(circuit-board)"
+      },
+      {
+        "command": "arduinoUnified.copyMcpConfig",
+        "title": "Arduino Unified: Copy Local MCP Server Config",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "arduinoUnified.configureAiAgents",
+        "title": "Arduino Unified: Configure AI Agents (MCP & Skills)",
+        "icon": "$(sparkle)"
       }
     ],
     "configuration": {
@@ -162,6 +262,11 @@
           "default": false,
           "description": "Optimize compilation output for debugging (disables optimizations)."
         },
+        "arduinoUnified.compile.saveBeforeCompile": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically save modified sketch files before compiling. When disabled, unsaved buffers are passed directly to the compiler."
+        },
         "arduinoUnified.upload.verbose": {
           "type": "boolean",
           "default": false,
@@ -189,7 +294,7 @@
           },
           "default": [],
           "description": "Additional board manager URLs for 3rd-party platforms (e.g., ESP32, STM32).",
-          "markdownDescription": "Additional board manager URLs for 3rd-party platforms.\n\nCommon URLs:\n- ESP32: `https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json`\n- ESP8266: `http://arduino.esp8266.com/stable/package_esp8266com_index.json`\n- STM32: `https://github.com/stm32duino/BoardManagerFiles/raw/main/package_stmicroelectronics_index.json`"
+          "markdownDescription": "Additional board manager URLs for 3rd-party platforms.\n\nCommon URLs:\n- ESP32: `https://espressif.github.io/arduino-esp32/package_esp32_index.json`\n- ESP8266: `https://arduino.esp8266.com/stable/package_esp8266com_index.json`\n- STM32: `https://github.com/stm32duino/BoardManagerFiles/raw/main/package_stmicroelectronics_index.json`"
         },
         "arduinoUnified.monitor.baudRate": {
           "type": "number",
@@ -272,9 +377,76 @@
           "default": "void setup() {\n  // put your setup code here, to run once:\n}\n\nvoid loop() {\n  // put your main code here, to run repeatedly:\n}\n",
           "editPresentation": "multilineText",
           "description": "Template content for new Arduino sketches."
+        },
+        "arduinoUnified.environment.autoCheck": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically check sketch.yaml when opening or switching sketches and show a notification with one-click auto-install if any boards, libraries, URLs, or tools are missing."
+        },
+        "arduinoUnified.environment.autoRecordDependencies": {
+          "type": "string",
+          "default": "prompt",
+          "enum": [
+            "prompt",
+            "always",
+            "never"
+          ],
+          "enumDescriptions": [
+            "Ask whether to add newly installed libraries/platforms to sketch.yaml",
+            "Automatically keep sketch.yaml updated when installing libraries or platforms",
+            "Never modify sketch.yaml automatically"
+          ],
+          "description": "Keep sketch.yaml in sync when installing new libraries or board platforms."
+        },
+        "arduinoUnified.mcp.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the extension-managed MCP server and persistent stdio bridge for AI agents (Claude Code, Cursor, Codex, Antigravity, Gemini CLI, Copilot)."
+        },
+        "arduinoUnified.mcp.confirmHardwareActions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Prompt for user confirmation before an external MCP client flashes firmware or installs project dependencies."
+        },
+        "arduinoUnified.testing.timeoutMs": {
+          "type": "number",
+          "default": 30000,
+          "description": "Maximum time (in milliseconds) to wait for AUnit/Unity serial test results after flashing."
         }
       }
     },
+    "taskDefinitions": [
+      {
+        "type": "arduino",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "compile",
+              "upload",
+              "exportBinary",
+              "uploadFilesystem"
+            ],
+            "description": "Arduino build or flash action to run."
+          },
+          "sketchPath": {
+            "type": "string",
+            "description": "Optional path to the sketch folder."
+          },
+          "fqbn": {
+            "type": "string",
+            "description": "Optional FQBN override."
+          },
+          "optimizeForDebug": {
+            "type": "boolean",
+            "description": "Optimize binary output for hardware debugging."
+          }
+        }
+      }
+    ],
     "languages": [
       {
         "id": "ino",
@@ -296,7 +468,60 @@
         "path": "./syntaxes/ino.tmLanguage.json"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "arduinoUnified",
+          "title": "Arduino Unified",
+          "icon": "resources/arduino-sidebar-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "arduinoUnified": [
+        {
+          "id": "arduinoUnified.workspaceView",
+          "name": "Workspace & Target"
+        },
+        {
+          "id": "arduinoUnified.actionsView",
+          "name": "Quick Actions"
+        },
+        {
+          "id": "arduinoUnified.examplesView",
+          "name": "Examples"
+        },
+        {
+          "id": "arduinoUnified.devicesView",
+          "name": "Connected Devices"
+        }
+      ]
+    },
     "menus": {
+      "view/title": [
+        {
+          "command": "arduinoUnified.refreshSidebar",
+          "when": "view == arduinoUnified.workspaceView || view == arduinoUnified.examplesView || view == arduinoUnified.devicesView",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "arduinoUnified.installMissingEnvironment",
+          "when": "view == arduinoUnified.workspaceView && viewItem == environmentMissing",
+          "group": "inline"
+        },
+        {
+          "command": "arduinoUnified.copyExampleToSketch",
+          "when": "view == arduinoUnified.examplesView && viewItem == example",
+          "group": "inline"
+        },
+        {
+          "command": "arduinoUnified.openMonitorForDevice",
+          "when": "view == arduinoUnified.devicesView && viewItem == connectedDevice",
+          "group": "inline"
+        }
+      ],
       "editor/title": [
         {
           "command": "arduinoUnified.compile",
@@ -312,6 +537,11 @@
           "command": "arduinoUnified.openSerialMonitor",
           "when": "resourceExtname == .ino",
           "group": "navigation@3"
+        },
+        {
+          "command": "arduinoUnified.openSerialPlotter",
+          "when": "resourceExtname == .ino",
+          "group": "navigation@4"
         }
       ],
       "commandPalette": [
@@ -325,6 +555,9 @@
           "command": "arduinoUnified.selectBoard"
         },
         {
+          "command": "arduinoUnified.configureBoardOptions"
+        },
+        {
           "command": "arduinoUnified.openSerialMonitor"
         }
       ]
@@ -336,6 +569,17 @@
         "name": "arduino",
         "description": "AI-powered Arduino programming assistant. Ask about code, boards, libraries, wiring, and debugging.",
         "isSticky": true
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "arduinoUnified.mcpProvider",
+        "label": "Arduino Unified Hardware Loop"
+      }
+    ],
+    "chatSkills": [
+      {
+        "path": "./skills/arduino-unified/SKILL.md"
       }
     ],
     "languageModelTools": [
@@ -384,7 +628,31 @@
         "name": "arduino_select_board",
         "toolReferenceName": "arduino_select_board",
         "displayName": "Select Arduino Board",
-        "modelDescription": "Select the currently active Arduino board and port for compilation and upload.",
+        "modelDescription": "Select the currently active Arduino board and port for compilation and upload (programmatically when fqbn is given, or interactively via picker).",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "fqbn": {
+              "type": "string",
+              "description": "Optional FQBN to select programmatically (e.g., arduino:avr:uno)"
+            },
+            "name": {
+              "type": "string",
+              "description": "Optional display name for the selected board"
+            },
+            "port": {
+              "type": "string",
+              "description": "Optional port address (e.g., /dev/cu.usbmodem101 or COM3)"
+            }
+          }
+        }
+      },
+      {
+        "name": "arduino_list_ports",
+        "toolReferenceName": "arduino_list_ports",
+        "displayName": "List Connected Arduino Ports",
+        "modelDescription": "List currently connected USB, Serial, and Network ports along with any auto-detected Arduino boards.",
         "canBeReferencedInPrompt": true,
         "inputSchema": {
           "type": "object",
@@ -431,36 +699,160 @@
           "type": "object",
           "properties": {}
         }
+      },
+      {
+        "name": "arduino_install_library",
+        "toolReferenceName": "arduino_install_library",
+        "displayName": "Install Arduino Library",
+        "modelDescription": "Install an Arduino library by name and optional version.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Exact library name"
+            },
+            "version": {
+              "type": "string",
+              "description": "Optional pinned version"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      {
+        "name": "arduino_set_board_config",
+        "toolReferenceName": "arduino_set_board_config",
+        "displayName": "Set Arduino Board Config Option",
+        "modelDescription": "Configure an FQBN board option (e.g. cpu, PartitionScheme, CDCOnBoot).",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "option": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "option",
+            "value"
+          ]
+        }
+      },
+      {
+        "name": "arduino_list_boards",
+        "toolReferenceName": "arduino_list_boards",
+        "displayName": "List Installed Arduino Boards",
+        "modelDescription": "List installed Arduino boards across installed platforms.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "name": "arduino_serial_capture",
+        "toolReferenceName": "arduino_serial_capture",
+        "displayName": "Capture Live Arduino Serial Output",
+        "modelDescription": "Capture live serial monitor lines for a timeout window or line count.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "timeoutMs": {
+              "type": "number"
+            },
+            "maxLines": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      {
+        "name": "arduino_reset_board",
+        "toolReferenceName": "arduino_reset_board",
+        "displayName": "Reset Connected Arduino Board",
+        "modelDescription": "Pulse DTR/RTS to hardware-reset the connected Arduino board.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "arduino_get_diagnostics",
+        "toolReferenceName": "arduino_get_diagnostics",
+        "displayName": "Get Arduino Diagnostics",
+        "modelDescription": "Get active compiler and IntelliSense diagnostics across the workspace.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "arduino_memory_usage",
+        "toolReferenceName": "arduino_memory_usage",
+        "displayName": "Get Arduino Build Memory Usage",
+        "modelDescription": "Return Flash and RAM section sizes and build-over-build deltas from the latest Arduino sketch build.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "arduino_sync_environment",
+        "toolReferenceName": "arduino_sync_environment",
+        "displayName": "Audit or Sync Project Environment (sketch.yaml)",
+        "modelDescription": "Audit missing boards, libraries, and URLs in sketch.yaml and optionally install them.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "autoInstall": {
+              "type": "boolean"
+            }
+          }
+        }
       }
     ]
   },
   "scripts": {
-    "vscode:prepublish": "pnpm run package",
-    "compile-webview": "cd webview && pnpm run build",
-    "compile": "pnpm run compile-webview && pnpm run check-types && pnpm run check && bun esbuild.ts",
-    "watch": "npm-run-all -p watch:*",
-    "watch:webview": "cd webview && pnpm run build --watch",
-    "watch:esbuild": "bun esbuild.ts --watch",
+    "vscode:prepublish": "bun run package",
+    "compile-webview": "bun run --filter webview build",
+    "compile": "bun run compile-webview && bun run check-types && bun run check && bun build.ts",
+    "watch": "bun run --parallel \"watch:*\"",
+    "watch:webview": "bun run --filter webview watch",
+    "watch:bundle": "bun build.ts --watch",
     "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
-    "package": "pnpm run compile-webview && pnpm run check-types && pnpm run check && bun esbuild.ts --production",
+    "package": "bun run compile-webview && bun run check-types && bun run check && bun build.ts --production",
     "compile-tests": "tsc -p . --outDir out",
     "watch-tests": "tsc -p . -w --outDir out",
-    "pretest": "pnpm run compile-tests && pnpm run compile && pnpm run check",
+    "pretest": "bun run compile-tests && bun run compile",
     "check-types": "tsc --noEmit",
     "test": "vscode-test",
-    "test:bun": "bun test test",
+    "test:bun": "bun test",
     "check": "ultracite check",
     "fix": "ultracite fix"
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.10",
     "@types/mocha": "^10.0.10",
-    "@types/node": "25.5.2",
+    "@types/node": "^25.5.2",
     "@types/vscode": "1.107.0",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.1.0",
-    "esbuild": "^0.28.2",
-    "npm-run-all": "^4.1.5",
     "typescript": "^6.0.3",
     "ultracite": "7.4.3"
   },

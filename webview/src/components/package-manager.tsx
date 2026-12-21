@@ -7,6 +7,7 @@ import type {
 import { vscode } from "../vscode";
 
 export interface PackageItem {
+	availableVersions?: string[];
 	id: string;
 	name: string;
 	version: string;
@@ -27,11 +28,13 @@ export interface PackageManagerProps {
 	emptyIcon: React.ReactNode;
 	emptyMessage: string;
 	error?: PackageErrorState | null;
+	extraHeaderActions?: React.ReactNode;
+	extraTopContent?: React.ReactNode;
 	icon: React.ReactNode;
 	installingId: string | null;
 	loading: boolean;
 	onDismissError?: () => void;
-	onInstall: (id: string, isUpdate: boolean) => void;
+	onInstall: (id: string, isUpdate: boolean, version?: string) => void;
 	onRefreshIndex?: () => void;
 	onRetry?: () => void;
 	onSearch: (query: string) => void;
@@ -39,6 +42,10 @@ export interface PackageManagerProps {
 	placeholder: string;
 	progress?: PackageProgressState | null;
 	refreshingIndex?: boolean;
+	renderExtraCardActions?: (
+		item: PackageItem,
+		isBusy: boolean,
+	) => React.ReactNode;
 	results: PackageItem[];
 	title: string;
 	uninstallingId: string | null;
@@ -58,6 +65,9 @@ export function PackageManager({
 	refreshingIndex,
 	emptyIcon,
 	emptyMessage,
+	extraHeaderActions,
+	extraTopContent,
+	renderExtraCardActions,
 	onSearch,
 	onInstall,
 	onUninstall,
@@ -71,6 +81,9 @@ export function PackageManager({
 	const [filter, setFilter] = useState<"all" | "installed" | "updatable">(
 		savedState.filter ?? "all",
 	);
+	const [selectedVersions, setSelectedVersions] = useState<
+		Record<string, string>
+	>({});
 
 	useEffect(() => {
 		vscode.setState({ filter, query });
@@ -112,6 +125,7 @@ export function PackageManager({
 				</h1>
 
 				<div className="flex flex-wrap items-center gap-2">
+					{extraHeaderActions}
 					{onRefreshIndex && (
 						<button
 							type="button"
@@ -166,6 +180,9 @@ export function PackageManager({
 					</div>
 				</div>
 			</div>
+
+			{/* Optional Drawer / Banner (e.g. Board Manager URLs) */}
+			{extraTopContent}
 
 			{/* Error Banner */}
 			{error && (
@@ -290,7 +307,33 @@ export function PackageManager({
 										</div>
 									</div>
 
-									<div className="ml-4 flex min-w-max gap-2 sm:self-center">
+									<div className="ml-4 flex min-w-max flex-wrap items-center gap-2 sm:self-center">
+										{item.availableVersions &&
+											item.availableVersions.length > 1 && (
+												<select
+													aria-label={`Select version for ${item.name}`}
+													className="oled-input w-auto px-2 py-1 font-mono text-xs"
+													disabled={isBusy}
+													onChange={(e) =>
+														setSelectedVersions((prev) => ({
+															...prev,
+															[item.id]: e.target.value,
+														}))
+													}
+													value={
+														selectedVersions[item.id] ??
+														item.latestVersion ??
+														item.availableVersions[0]
+													}
+												>
+													{item.availableVersions.map((ver) => (
+														<option key={ver} value={ver}>
+															v{ver}
+														</option>
+													))}
+												</select>
+											)}
+										{renderExtraCardActions?.(item, isBusy)}
 										{item.installed && (
 											<button
 												type="button"
@@ -305,22 +348,40 @@ export function PackageManager({
 												)}
 											</button>
 										)}
-										<button
-											type="button"
-											className="oled-btn-primary min-w-22.5 disabled:cursor-not-allowed disabled:opacity-50"
-											disabled={isBusy || (item.installed && !isUpdatable)}
-											onClick={() => onInstall(item.id, isUpdatable)}
-										>
-											{installingId === item.id ? (
-												<div className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-											) : isUpdatable ? (
-												"Update"
-											) : item.installed ? (
-												"Installed"
-											) : (
-												"Install"
-											)}
-										</button>
+										{(() => {
+											const chosenVersion = selectedVersions[item.id];
+											const wantsVersionSwitch = Boolean(
+												chosenVersion &&
+													item.installedVersion &&
+													chosenVersion !== item.installedVersion,
+											);
+											const canClickInstall =
+												!item.installed || isUpdatable || wantsVersionSwitch;
+											let buttonLabel = "Install";
+											if (wantsVersionSwitch) {
+												buttonLabel = "Switch";
+											} else if (isUpdatable) {
+												buttonLabel = "Update";
+											} else if (item.installed) {
+												buttonLabel = "Installed";
+											}
+											return (
+												<button
+													type="button"
+													className="oled-btn-primary min-w-22.5 disabled:cursor-not-allowed disabled:opacity-50"
+													disabled={isBusy || !canClickInstall}
+													onClick={() =>
+														onInstall(item.id, isUpdatable, chosenVersion)
+													}
+												>
+													{installingId === item.id ? (
+														<div className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+													) : (
+														buttonLabel
+													)}
+												</button>
+											);
+										})()}
 									</div>
 								</div>
 

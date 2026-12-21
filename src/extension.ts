@@ -1,10 +1,19 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
+import {
+  ensureStableBridgeSynced,
+  formatGenericStdioSnippet,
+  runConfigureAiAgentsWizard,
+} from "./ai/agent-setup";
 import { registerChatParticipant } from "./ai/chat-participant";
 import { registerCodeActions } from "./ai/code-actions";
+import { ArduinoMcpServer } from "./ai/mcp-server";
 import { registerChatTools } from "./ai/tools";
+import { openMemoryAnalyzerWebview } from "./analysis/elf-analyzer";
+import { MemoryBuildTracker } from "./analysis/memory-tracker";
 import { BoardConfigStore } from "./boards/config-store";
 import { BoardDiscoveryService } from "./boards/discovery";
+import { openBoardPinoutWebview } from "./boards/pinout-service";
 import { BoardSelector } from "./boards/selector";
 import { ArduinoDaemon } from "./cli/daemon";
 import { ArduinoCliDownloader } from "./cli/downloader";
@@ -16,9 +25,12 @@ import {
 } from "./cli/version";
 import { registerCompileCommands } from "./commands/compile";
 import { registerUploadCommands } from "./commands/upload";
+import { uploadFilesystemImage } from "./commands/upload-filesystem";
 import { ArduinoCliConfig } from "./config/cli-config";
 import { ArduinoSettings } from "./config/settings";
 import { ArduinoDebugProvider } from "./debug/debug-provider";
+import { cleanDownloadCache, executeDoctorCommand } from "./diagnostics/doctor";
+import { EnvironmentSyncService } from "./environment/environment-sync";
 import { ArduinoFormatter } from "./format/formatter";
 import { LanguageBinariesManager } from "./language/binaries";
 import { registerLanguageSupport } from "./language/language-client";
@@ -32,6 +44,9 @@ import {
   SketchService,
 } from "./sketches/sketch-service";
 import { ExtensionStateStore } from "./state/extension-state";
+import { registerArduinoTaskProvider } from "./tasks/task-provider";
+import { registerSerialTestRunner } from "./testing/serial-test-runner";
+import { registerSidebarViews } from "./views/sidebar";
 import { WebviewProvider } from "./webview/webview-provider";
 
 /**
@@ -77,18 +92,28 @@ export async function activate(
   context.subscriptions.push(stateStore);
   stateStore.setCliState("initializing");
 
+  const memoryTracker = new MemoryBuildTracker(
+    stateStore,
+    context.workspaceState
+  );
+  context.subscriptions.push(memoryTracker);
+
   // ── Board Discovery, Selector & Store ─────────────────────
   const discovery = new BoardDiscoveryService(outputChannel);
   context.subscriptions.push({ dispose: () => discovery.dispose() });
 
+  const configStore = new BoardConfigStore(context.globalState);
+  context.subscriptions.push(configStore);
+
   const boardSelector = new BoardSelector(
     outputChannel,
     discovery,
-    context.workspaceState
+    context.workspaceState,
+    grpcClient,
+    configStore,
+    stateStore
   );
   context.subscriptions.push(boardSelector);
-
-  const configStore = new BoardConfigStore(context.globalState);
 
   // ── Webview Provider & Core Services ──────────────────────
   const webviewProvider = new WebviewProvider(context);
@@ -107,7 +132,9 @@ export async function activate(
     grpcClient,
     discovery,
     webviewProvider,
-    stateStore
+    stateStore,
+    settings,
+    cliConfig
   );
   context.subscriptions.push(platformManager);
   const serialMonitor = new ArduinoSerialMonitor(
@@ -115,7 +142,8 @@ export async function activate(
     grpcClient,
     boardSelector,
     settings,
-    stateStore
+    stateStore,
+    discovery
   );
   const debugProvider = new ArduinoDebugProvider(
     outputChannel,
@@ -157,6 +185,12 @@ export async function activate(
       async () => {
         await serialMonitor.openPlotterWebview(webviewProvider);
       }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.openSerialStudio",
+      async () => {
+        await serialMonitor.openStudioWebview(webviewProvider);
+      }
     )
   );
 
@@ -168,6 +202,132 @@ export async function activate(
     storagePath,
     settings,
     outputChannel
+  );
+  const environmentSync = new EnvironmentSyncService({
+    binariesManager,
+    boardSelector,
+    cliConfig,
+    client: grpcClient,
+    configStore,
+    libraryManager,
+    outputChannel,
+    platformManager,
+    settings,
+    stateStore,
+    workspaceState: context.workspaceState,
+  });
+  context.subscriptions.push(environmentSync);
+
+  // Activity Bar Sidebar & Examples Browser
+  registerSidebarViews(context, {
+    boardSelector,
+    cliConfig,
+    configStore,
+    discovery,
+    environmentSync,
+    libraryManager,
+    sketchService,
+    stateStore,
+  });
+
+  // Native VS Code TaskProvider & Hardware-in-the-Loop Serial Test Runner
+  registerArduinoTaskProvider(context);
+  registerSerialTestRunner(context, serialMonitor, outputChannel);
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "arduinoUnified.selectProfile",
+      async () => {
+        await environmentSync.selectProfile();
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.snapshotEnvironment",
+      async () => {
+        await environmentSync.snapshotCurrentEnvironment();
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.checkEnvironment",
+      async () => {
+        const sketchDir = await resolveActiveSketchDir({
+          currentSketchDir: languageServer.getCurrentSketchDir(),
+        });
+        if (!sketchDir) {
+          await vscode.window.showInformationMessage(
+            "Open an Arduino sketch first to check its environment."
+          );
+          return;
+        }
+        await environmentSync.checkAndNotify(sketchDir, { force: true });
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.installMissingEnvironment",
+      async () => {
+        const sketchDir = await resolveActiveSketchDir({
+          currentSketchDir: languageServer.getCurrentSketchDir(),
+        });
+        if (!sketchDir) {
+          await vscode.window.showInformationMessage(
+            "Open an Arduino sketch first to install missing dependencies."
+          );
+          return;
+        }
+        const audit = await environmentSync.auditSketch(sketchDir);
+        if (audit.missingItems.length === 0) {
+          await vscode.window.showInformationMessage(
+            "All project environment items are already installed."
+          );
+          return;
+        }
+        await environmentSync.installMissingItems(audit, audit.missingItems);
+      }
+    ),
+    vscode.commands.registerCommand("arduinoUnified.runDoctor", async () => {
+      await executeDoctorCommand({
+        binariesManager,
+        cliConfig,
+        client: grpcClient,
+        outputChannel,
+        settings,
+        stateStore,
+      });
+    }),
+    vscode.commands.registerCommand(
+      "arduinoUnified.cleanDownloadCache",
+      async () => {
+        await cleanDownloadCache({
+          client: grpcClient,
+          outputChannel,
+          stateStore,
+        });
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.inspectMemoryUsage",
+      async () => {
+        await openMemoryAnalyzerWebview(
+          webviewProvider,
+          stateStore,
+          memoryTracker
+        );
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.uploadFilesystem",
+      async () => {
+        await uploadFilesystemImage({
+          client: grpcClient,
+          configStore,
+          discovery,
+          languageServer,
+          outputChannel,
+          selector: boardSelector,
+          stateStore,
+        });
+      }
+    )
   );
   const languageServer = new ArduinoLanguageServer({
     storagePath,
@@ -218,13 +378,30 @@ export async function activate(
     })
   );
 
-  // Track the active sketch folder so IntelliSense follows the edited .ino
+  // Track the active sketch folder so IntelliSense & environment sync follow the edited .ino
+  let lastAuditedSketchDir: string | null = null;
+  const triggerEnvironmentAudit = (sketchDir: string | null): void => {
+    if (!sketchDir || stateStore.getState().cli.status !== "ready") {
+      return;
+    }
+    if (lastAuditedSketchDir === sketchDir) {
+      return;
+    }
+    lastAuditedSketchDir = sketchDir;
+    environmentSync.checkAndNotify(sketchDir).catch((err) => {
+      outputChannel.appendLine(
+        `[Environment] Audit error: ${err instanceof Error ? err.message : String(err)}`
+      );
+    });
+  };
+
   const updateIntelliSenseSketch = (): void => {
     resolveActiveSketchDir({
       currentSketchDir: languageServer.getCurrentSketchDir(),
     })
       .then((sketchDir) => {
         languageServer.handleSketchChange(sketchDir);
+        triggerEnvironmentAudit(sketchDir);
       })
       .catch(() => {
         // Sketch resolution is best-effort; keep current state on failure.
@@ -235,6 +412,23 @@ export async function activate(
       updateIntelliSenseSketch();
     })
   );
+
+  // Watch sketch.yaml edits across workspace folders to re-audit immediately
+  if (typeof vscode.workspace.createFileSystemWatcher === "function") {
+    const sketchYamlWatcher =
+      vscode.workspace.createFileSystemWatcher("**/sketch.yaml");
+    const onSketchYamlChanged = (uri: vscode.Uri): void => {
+      const sketchDir = path.dirname(uri.fsPath);
+      lastAuditedSketchDir = null;
+      if (stateStore.getState().cli.status === "ready") {
+        environmentSync.checkAndNotify(sketchDir).catch(() => {});
+      }
+    };
+    sketchYamlWatcher.onDidCreate(onSketchYamlChanged);
+    sketchYamlWatcher.onDidChange(onSketchYamlChanged);
+    sketchYamlWatcher.onDidDelete(onSketchYamlChanged);
+    context.subscriptions.push(sketchYamlWatcher);
+  }
 
   // Compile and upload commands both report `ino/didCompleteBuild` to ALS
   registerCompileCommands(
@@ -273,24 +467,146 @@ export async function activate(
   context.subscriptions.push(
     boardSelector.onDidChangeSelection((selection) => {
       languageServer.handleSelectionChange(selection);
+    }),
+    configStore.onDidChangeConfig(() => {
+      languageServer.handleSelectionChange(boardSelector.getSelection());
     })
   );
-  registerCodeActions(context);
+  registerCodeActions(context, libraryManager, stateStore);
 
-  // AI Features
+  // AI Features & Bundled MCP Server
   registerChatParticipant(
     context,
     grpcClient,
     boardSelector,
     libraryManager,
-    serialMonitor
+    serialMonitor,
+    configStore,
+    stateStore
   );
   registerChatTools(
     context,
     grpcClient,
     boardSelector,
     libraryManager,
-    serialMonitor
+    serialMonitor,
+    configStore,
+    environmentSync,
+    discovery,
+    stateStore,
+    memoryTracker
+  );
+
+  const mcpServer = new ArduinoMcpServer({
+    boardSelector,
+    client: grpcClient,
+    configStore,
+    discovery,
+    environmentSync,
+    libraryManager,
+    memoryTracker,
+    outputChannel,
+    serialMonitor,
+    stateStore,
+    workspaceFoldersProvider: () =>
+      (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
+  });
+  context.subscriptions.push(mcpServer);
+
+  const mcpEnabled = vscode.workspace
+    .getConfiguration("arduinoUnified")
+    .get<boolean>("mcp.enabled", true);
+  if (mcpEnabled) {
+    try {
+      ensureStableBridgeSynced(context.extensionPath);
+    } catch (bridgeErr) {
+      outputChannel.appendLine(
+        `[MCP] Warning: failed to sync stdio bridge script: ${bridgeErr instanceof Error ? bridgeErr.message : String(bridgeErr)}`
+      );
+    }
+    mcpServer.registerWithVsCode(context);
+    mcpServer.start().catch((err) => {
+      outputChannel.appendLine(
+        `[MCP] Failed to start local MCP server: ${err instanceof Error ? err.message : String(err)}`
+      );
+    });
+  }
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "arduinoUnified.showBoardPinout",
+      async () => {
+        await openBoardPinoutWebview(
+          webviewProvider,
+          grpcClient,
+          boardSelector,
+          configStore
+        );
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.configureAiAgents",
+      async () => {
+        await runConfigureAiAgentsWizard(context, outputChannel);
+      }
+    ),
+    vscode.commands.registerCommand(
+      "arduinoUnified.copyMcpConfig",
+      async () => {
+        if (!mcpServer.getPort()) {
+          await mcpServer.start();
+        }
+        const mode = await vscode.window.showQuickPick(
+          [
+            {
+              label: "$(plug) Persistent stdio Bridge (Recommended)",
+              description:
+                "Survives VS Code reloads and extension updates (Claude Code, Cursor, Codex, Antigravity)",
+              kindId: "stdio" as const,
+            },
+            {
+              label: "$(globe) Current Session HTTP Endpoint",
+              description: `Ephemeral localhost URL (${mcpServer.getEndpointUrl()}) with Bearer token`,
+              kindId: "http" as const,
+            },
+          ],
+          {
+            placeHolder: "Select MCP config format to copy to clipboard",
+          }
+        );
+
+        if (!mode) {
+          return;
+        }
+
+        if (mode.kindId === "stdio") {
+          const bridgePath = ensureStableBridgeSynced(context.extensionPath);
+          const snippet = formatGenericStdioSnippet(bridgePath);
+          await vscode.env.clipboard?.writeText(snippet);
+          await vscode.window.showInformationMessage(
+            `Copied persistent Arduino Unified stdio MCP config (${bridgePath}) to clipboard.`
+          );
+          return;
+        }
+
+        const snippet = JSON.stringify(
+          {
+            "arduino-unified": {
+              url: mcpServer.getEndpointUrl(),
+              headers: {
+                Authorization: `Bearer ${mcpServer.getAuthToken()}`,
+              },
+            },
+          },
+          null,
+          2
+        );
+        await vscode.env.clipboard?.writeText(snippet);
+        await vscode.window.showInformationMessage(
+          `Copied Arduino Unified HTTP MCP config (${mcpServer.getEndpointUrl()}) to clipboard.`
+        );
+      }
+    )
   );
 
   // Settings Change Handler
@@ -415,6 +731,22 @@ export async function activate(
         await cliConfig.syncToCliDaemon(grpcClient);
         discovery.startWatching(grpcClient);
         stateStore.setCliState("ready");
+
+        // Audit active sketch's sketch.yaml once CLI is ready so missing items prompt immediately
+        resolveActiveSketchDir({
+          currentSketchDir: languageServer.getCurrentSketchDir(),
+        })
+          .then((sketchDir) => {
+            if (sketchDir) {
+              lastAuditedSketchDir = sketchDir;
+              return environmentSync.checkAndNotify(sketchDir);
+            }
+          })
+          .catch((envErr) => {
+            outputChannel.appendLine(
+              `[Environment] Startup audit error: ${envErr instanceof Error ? envErr.message : String(envErr)}`
+            );
+          });
 
         daemon.on("exit", async (code: number) => {
           try {

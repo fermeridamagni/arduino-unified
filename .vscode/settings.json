@@ -8,7 +8,8 @@
     "dist": true
   },
   "typescript.tsc.autoDetect": "off",
-  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "npm.packageManager": "bun",
+  "editor.defaultFormatter": "biomejs.biome",
   "editor.formatOnPaste": true,
   "editor.formatOnSave": true,
   "emmet.showExpandedAbbreviation": "never",

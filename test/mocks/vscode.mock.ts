@@ -691,6 +691,8 @@ export type TreeItemCollapsibleState =
 
 export class TreeItem {
   label?: string;
+  description?: string;
+  tooltip?: string | MarkdownString;
   collapsibleState?: TreeItemCollapsibleState;
   iconPath?: unknown;
   command?: unknown;
@@ -741,10 +743,22 @@ export const DiagnosticSeverity = {
 export type DiagnosticSeverity =
   (typeof DiagnosticSeverity)[keyof typeof DiagnosticSeverity];
 
+export class DiagnosticRelatedInformation {
+  location: Location;
+  message: string;
+
+  constructor(location: Location, message: string) {
+    this.location = location;
+    this.message = message;
+  }
+}
+
 export class Diagnostic {
   range: Range;
   message: string;
   severity: DiagnosticSeverity;
+  source?: string;
+  relatedInformation?: DiagnosticRelatedInformation[];
 
   constructor(
     range: Range,
@@ -1237,7 +1251,63 @@ export const extensions = {
   },
 };
 
-export const mockVscode = {
+export const TaskScope = {
+  Global: 1,
+  Workspace: 2,
+} as const;
+
+export const TaskGroup = {
+  Clean: { id: "clean", isDefault: false },
+  Build: { id: "build", isDefault: false },
+  Rebuild: { id: "rebuild", isDefault: false },
+  Test: { id: "test", isDefault: false },
+} as const;
+
+export class CustomExecution {
+  callback: (resolvedDefinition: unknown) => Promise<unknown>;
+
+  constructor(callback: (resolvedDefinition: unknown) => Promise<unknown>) {
+    this.callback = callback;
+  }
+}
+
+export class Task {
+  definition: Record<string, unknown>;
+  scope: unknown;
+  name: string;
+  source: string;
+  execution?: unknown;
+  problemMatchers: string[];
+  group?: unknown;
+
+  constructor(
+    definition: Record<string, unknown>,
+    scope: unknown,
+    name: string,
+    source: string,
+    execution?: unknown,
+    problemMatchers?: string | string[]
+  ) {
+    this.definition = definition;
+    this.scope = scope;
+    this.name = name;
+    this.source = source;
+    this.execution = execution;
+    this.problemMatchers = Array.isArray(problemMatchers)
+      ? problemMatchers
+      : problemMatchers
+        ? [problemMatchers]
+        : [];
+  }
+}
+
+export const tasks = {
+  registerTaskProvider(_type: string, _provider: unknown): Disposable {
+    return new Disposable();
+  },
+};
+
+const mockVscode = {
   Uri,
   Disposable,
   EventEmitter,
@@ -1279,8 +1349,14 @@ export const mockVscode = {
   StatusBarAlignment,
   ProgressLocation,
   DiagnosticSeverity,
+  DiagnosticRelatedInformation,
   Diagnostic,
   CancellationTokenSource,
+  TaskScope,
+  TaskGroup,
+  CustomExecution,
+  Task,
+  tasks,
   commands,
   window,
   workspace,

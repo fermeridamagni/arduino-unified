@@ -42,13 +42,13 @@ Fixes #(issue number)
 
 <!-- Check all that apply -->
 
-- [ ] My code follows the project's coding standards (ran `pnpm run check`)
+- [ ] My code follows the project's coding standards (ran `bun run check-types` and `bun run check`)
 - [ ] I have performed a self-review of my own code
 - [ ] I have commented my code, particularly in hard-to-understand areas
 - [ ] I have made corresponding changes to the documentation
 - [ ] My changes generate no new warnings or errors
 - [ ] I have added tests that prove my fix is effective or that my feature works
-- [ ] New and existing unit tests pass locally with my changes
+- [ ] New and existing unit and integration tests pass locally (`bun run test:bun` and `bun run test`)
 - [ ] Any dependent changes have been merged and published
 
 ## Additional Notes

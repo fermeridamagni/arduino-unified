@@ -3,7 +3,7 @@
   "tasks": [
     {
       "label": "watch",
-      "dependsOn": ["npm: watch:tsc", "npm: watch:esbuild"],
+      "dependsOn": ["npm: watch:tsc", "npm: watch:bundle"],
       "presentation": {
         "reveal": "never"
       },
@@ -14,7 +14,7 @@
     },
     {
       "type": "npm",
-      "script": "watch:esbuild",
+      "script": "watch:bundle",
       "group": "build",
       "problemMatcher": {
         "owner": "typescript",
@@ -37,7 +37,7 @@
         }
       },
       "isBackground": true,
-      "label": "npm: watch:esbuild",
+      "label": "npm: watch:bundle",
       "presentation": {
         "group": "watch",
         "reveal": "never"
