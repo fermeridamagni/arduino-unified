@@ -4,25 +4,37 @@
     {
       "id": 1,
       "prompt": "We need to release version 1.5.0 of this package. Please gather commits since the previous release, generate notes + changelog, show me the draft for approval, then create the tag and GitHub release.",
-      "expected_output": "Draft release notes and changelog are generated from commits since last tag, explicit confirmation checkpoint is requested before changelog/tag/release mutations.",
+      "expected_output": "Draft release notes and changelog are generated from commits since last tag with a detailed structured summary (overview paragraph + highlights) placed before the categorized changes list in both files, and an explicit confirmation checkpoint is requested before changelog/tag/release mutations.",
       "files": []
     },
     {
       "id": 2,
       "prompt": "Ship v2.0.0 and publish to npm plus GitHub Packages. If no release workflow exists, create one first and use Bun if this repo is Bun-based.",
-      "expected_output": "Workflow detection runs first, missing release.yml is generated with package-manager-specific commands, then release prep/publish steps run with confirmation gating.",
+      "expected_output": "Workflow detection runs first, missing release.yml is generated with package-manager-specific commands, then release prep (including detailed summary before changes) and publish steps run with confirmation gating.",
       "files": []
     },
     {
       "id": 3,
       "prompt": "Cut a prerelease v2.1.0-rc.1 for this app. Create release notes from recent commits, update changelog after my approval, and publish as a prerelease.",
-      "expected_output": "Skill produces draft artifacts, asks for approval, applies changelog, and creates a prerelease GitHub Release with the requested version tag.",
+      "expected_output": "Skill produces draft artifacts with a detailed summary before the changes list, asks for approval, applies changelog preserving the approved summary, and creates a prerelease GitHub Release with the requested version tag.",
       "files": []
     },
     {
       "id": 4,
       "prompt": "We are releasing version 1.2.0 of our VS Code extension. Set up the GitHub release workflow to publish to both VS Code Marketplace and Open VSX, draft the release notes, and wait for confirmation before releasing.",
-      "expected_output": "Workflow detection runs, missing release.yml is generated with steps for @vscode/vsce and ovsx publishing using guides/vscode-marketplace.md and guides/open-vsx.md, draft release notes are generated, manual PAT setup instructions are explained, and explicit confirmation checkpoint is presented.",
+      "expected_output": "Workflow detection runs, missing release.yml is generated with steps for @vscode/vsce and ovsx publishing using guides/vscode-marketplace.md and guides/open-vsx.md, draft release notes with a detailed summary before the changes list are generated, manual PAT setup instructions are explained, and explicit confirmation checkpoint is presented.",
+      "files": []
+    },
+    {
+      "id": 5,
+      "prompt": "Prepare release v1.6.0 with a changes-only release note (no summary section), show me the draft, and wait for my confirmation.",
+      "expected_output": "Skill runs prepare-release.ts with --no-summary so neither release-notes.md nor changelog-entry.md contains a Summary section, shows the changes-only draft, and waits for explicit user confirmation.",
+      "files": []
+    },
+    {
+      "id": 6,
+      "prompt": "We're shipping v3.0.0 with breaking API changes. Draft the GitHub release notes and changelog from commits since v2.4.0 and pause for my review before tagging.",
+      "expected_output": "Skill inspects commits including bodies and breaking-change markers, authors a detailed summary with an overview paragraph, Highlights, and a Breaking Changes / Migration Notes subsection before the categorized changes list in both release-notes.md and changelog-entry.md, and pauses for confirmation.",
       "files": []
     }
   ]

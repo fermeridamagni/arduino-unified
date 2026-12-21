@@ -38,12 +38,15 @@ export const parseArgs = (argv: string[]): ParsedArgs => {
       continue;
     }
 
-    const [key, inlineValue] = withoutPrefix.split("=", 2);
-    if (inlineValue !== undefined) {
+    const separatorIndex = withoutPrefix.indexOf("=");
+    if (separatorIndex !== -1) {
+      const key = withoutPrefix.slice(0, separatorIndex);
+      const inlineValue = withoutPrefix.slice(separatorIndex + 1);
       values.set(key, inlineValue);
       continue;
     }
 
+    const key = withoutPrefix;
     const nextToken = argv[index + 1];
     if (nextToken && !nextToken.startsWith("--")) {
       values.set(key, nextToken);
