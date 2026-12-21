@@ -370,9 +370,10 @@ Open **Board Manager** → **Manage Board URLs** to enable curated official pack
 
 - **gRPC Communication** — Type-safe protobuf client communicating with a local `arduino-cli` daemon
 - **Language Server Integration** — Auto-managed `arduino-language-server` + `clangd` backed by `vscode-languageclient`
-- **React 19 + Vite Webviews** — Six panels: Library Explorer, Board/Platform Manager, Pro Serial Studio, `uPlot` Serial Plotter, ELF Memory Analyzer, and Board Pinout Inspector
+- **React 19 + Vite 8 + Tailwind CSS v4 Webviews** — Six panels in the `webview/` workspace: Library Explorer, Board/Platform Manager, Pro Serial Studio, `uPlot` Serial Plotter, ELF Memory Analyzer, and Board Pinout Inspector
 - **Multi-Agent AI, MCP & Agent Skill** — `@arduino` chat participant, 16 Language Model & MCP tools, 4 resources, 3 workflow prompts, persistent reload-resilient `stdio` MCP bridge (`~/.arduino-unified/mcp-bridge.js`), portable `skills/arduino-unified/` Agent Skill (`agentskills.io` + `contributes.chatSkills`), and one-click multi-agent setup wizard
 - **Reproducible Workspace Engine** — `sketch.yaml` profile parser, environment auditor, and one-click dependency sync
+- **Unified Bun Workspace & Native Bundler** — Single root + `webview` Bun workspace (`bun.lock`) with `build.ts` (`Bun.build`) compiling `dist/extension.js` and `dist/mcp-bridge.js` for Node.js CJS
 
 ---
 
@@ -380,8 +381,8 @@ Open **Board Manager** → **Manage Board URLs** to enable curated official pack
 
 ### Prerequisites
 
-- **Bun** 1.4+ (package management, workspaces, `Bun.build` bundling, and fast mocked unit tests)
-- **Node.js** 24+ (`engines.node: >=24.0.0`, runtime for VS Code Extension Host integration tests & MCP bridge)
+- **Bun** 1.4+ (pinned via `packageManager` in `package.json`; sole package manager, workspace manager, `Bun.build` bundler, script runner, and unit test runner)
+- **Node.js** 24+ (`engines.node: >=24.0.0`; runtime only for VS Code Extension Host integration tests, `dist/mcp-bridge.js`, and VSIX CLIs)
 - **VS Code** 1.107.0+
 
 ### Building from Source
@@ -391,15 +392,34 @@ Open **Board Manager** → **Manage Board URLs** to enable curated official pack
 git clone https://github.com/fermeridamagni/arduino-unified.git
 cd arduino-unified
 
-# Install root and webview workspace dependencies
+# Install root and webview workspace dependencies (single unified bun.lock)
 bun install
 
 # Type-check, lint, and build the extension + webviews
 bun run compile
 
-# Create a production build
+# Watch mode: rebuild webview, Bun.build bundles, and tsc concurrently
+bun run watch
+
+# Create a production build (minified, no sourcemaps)
 bun run package
+
+# Package a local .vsix archive
+bunx @vscode/vsce package --no-dependencies
 ```
+
+### Common Scripts
+
+| Script | What It Does |
+| :--- | :--- |
+| `bun run compile` | Builds `webview/`, type-checks, lints with Ultracite, and bundles `dist/extension.js` + `dist/mcp-bridge.js` via `build.ts` |
+| `bun run compile-webview` | Builds only the `webview/` React + Vite workspace (`bun run --filter webview build`) |
+| `bun run watch` | Runs `watch:webview`, `watch:bundle`, and `watch:tsc` concurrently via `bun run --parallel` |
+| `bun run package` | Production build (`bun build.ts --production`, removes stale `.map` files) |
+| `bun run test:bun` | Fast mocked unit tests across `test/` via `bun test` + `bunfig.toml` |
+| `bun run test` | Full VS Code Extension Host integration tests via `@vscode/test-cli` |
+| `bun run check-types` | Strict TypeScript verification (`tsc --noEmit`) |
+| `bun run check` / `bun run fix` | Ultracite / Biome lint & format check or auto-fix |
 
 ### Running Tests
 

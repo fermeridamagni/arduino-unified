@@ -16,6 +16,9 @@ All notable changes to the "arduino-unified" extension are documented in this fi
 - **Native Arduino TaskProvider & Serial Test Explorer** (`0666fe6`): Added native `type: "arduino"` tasks for `tasks.json` (`compile`, `upload`, `exportBinary`, `uploadFilesystem`) and AUnit/Unity serial hardware test discovery and execution in VS Code's Testing sidebar.
 - **Multi-Agent Support: Portable Agent Skill, Persistent `stdio` MCP Bridge & Setup Wizard** (`91f872b`): Added portable `skills/arduino-unified/` Agent Skill (`agentskills.io`, `contributes.chatSkills`, `npx skills add`), reload-resilient `stdio` MCP bridge (`~/.arduino-unified/mcp-bridge.js`) backed by an owner-only (`0600`) session registry (`~/.arduino-unified/mcp-sessions.json`), MCP `2025-03-26` protocol parity (16 tools including `arduino_list_ports`, programmatic `arduino_select_board`, and `arduino_memory_usage`; 4 resources; 3 workflow prompts; `contributes.mcpServerDefinitionProviders`), and the one-click `Configure AI Agents (MCP & Skills)` wizard for Claude Code, Cursor, OpenAI Codex CLI, VS Code / Copilot, Antigravity / Gemini CLI, and universal `.agents/skills` agents.
 
+### Build & Tooling
+- **Unified Bun Workspace & Native `Bun.build` Bundler** (`8b7b451`): Removed `pnpm` (`pnpm-lock.yaml`, duplicate `webview/pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`), `esbuild`, and `npm-run-all`; consolidated root and `webview` into a single Bun workspace (`packageManager: "bun@1.4.5"`, `trustedDependencies: ["protobufjs"]`, single `bun.lock`); replaced `esbuild.ts` with native `Bun.build` in `build.ts`; switched `watch` to native `bun run --parallel "watch:*"`; and updated CI/publish workflows, VS Code tasks/settings, `.vscodeignore`, and docs.
+
 ## v1.2.0 - 2026-12-14
 
 Compared to `v1.1.2`

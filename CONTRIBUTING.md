@@ -88,10 +88,13 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may be repor
    bun install
    ```
 
-5. **Build the project**:
+5. **Build the project** (or start concurrent watch mode for live development):
 
    ```bash
    bun run compile
+
+   # Or watch webview, Bun.build bundles, and tsc concurrently
+   bun run watch
    ```
 
 6. **Open in VS Code**:
@@ -100,7 +103,7 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may be repor
    code .
    ```
 
-7. **Press F5** to launch the Extension Development Host
+7. **Press F5** to launch the Extension Development Host (`.vscode/settings.json` sets `"npm.packageManager": "bun"` so the default `watch` pre-launch task runs `watch:tsc` and `watch:bundle` automatically via Bun)
 
 ---
 
@@ -281,12 +284,16 @@ src/
 skills/
 └── arduino-unified/ # Portable Agent Skill (SKILL.md + references/) for cross-agent workflows
 
-webview/src/
-├── components/      # Shared React components (package manager)
-└── panels/          # Library Explorer, Platform Manager, Serial Studio, Serial Plotter,
+webview/
+├── package.json     # Webview workspace manifest (hoisted into root bun.lock)
+└── src/
+    ├── components/  # Shared React components (package manager)
+    └── panels/      # Library Explorer, Platform Manager, Serial Studio, Serial Plotter,
                      # Memory Analyzer, and Board Pinout Inspector
 
 build.ts             # Bun.build bundler producing dist/extension.js and dist/mcp-bridge.js
+bun.lock             # Single deterministic workspace lockfile (root + webview)
+bunfig.toml          # Bun test configuration preloading test/mocks/vscode.mock.ts
 test/                # Top-level unit and VS Code integration tests (+ mocks/vscode.mock.ts)
 ```
 
@@ -341,26 +348,24 @@ bun run watch-tests
 
 ### Writing Tests
 
-Tests live in the top-level `test/` directory. Fast unit tests run under Bun using the VS Code mock preloaded by `bunfig.toml` (`test/mocks/vscode.mock.ts`), while full extension integration tests run via `@vscode/test-cli` and Mocha.
+Tests live in the top-level `test/` directory and use Mocha's TDD globals (`suite`, `test`, `setup`, `teardown`) with `node:assert/strict` so the exact same files run under **both** Bun's fast mocked test runner (`bun run test:bun`, preloading `test/mocks/vscode.mock.ts` via `bunfig.toml`) and full VS Code Extension Host integration tests (`bun run test` via `@vscode/test-cli`).
 
 Example test structure:
 
 ```typescript
-import * as assert from "node:assert";
-import { describe, it } from "mocha";
+import * as assert from "node:assert/strict";
 
-describe("BoardDiscoveryService", () => {
-  it("should detect connected boards", async () => {
-    // Test implementation
+suite("BoardDiscoveryService", () => {
+  test("detects connected boards", async () => {
     const boards = await discoveryService.listBoards();
     assert.ok(boards.length > 0);
   });
 
-  it("should emit events on board connection", (done) => {
-    discoveryService.on("add", (board) => {
-      assert.ok(board.port);
-      done();
+  test("emits events on board connection", async () => {
+    const discovered = await new Promise<{ port: string }>((resolve) => {
+      discoveryService.once("add", resolve);
     });
+    assert.ok(discovered.port);
   });
 });
 ```
@@ -507,6 +512,7 @@ Looking for a place to start? Check out issues labeled:
 ### Documentation
 
 - [VS Code Extension API](https://code.visualstudio.com/api)
+- [Bun Documentation](https://bun.sh/docs)
 - [Arduino CLI Documentation](https://arduino.github.io/arduino-cli/)
 - [gRPC Documentation](https://grpc.io/docs/)
 - [TypeScript Handbook](https://www.typescriptlang.org/docs/)

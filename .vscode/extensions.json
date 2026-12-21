@@ -2,6 +2,7 @@
   "recommendations": [
     "ms-vscode.extension-test-runner",
     "biomejs.biome",
-    "bradlc.vscode-tailwindcss"
+    "bradlc.vscode-tailwindcss",
+    "oven.bun-vscode"
   ]
 }

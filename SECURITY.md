@@ -161,9 +161,10 @@ The extension validates:
 ### Dependency Security
 
 Dependencies are:
-- Regularly updated to patch vulnerabilities
-- Scanned for known CVEs
-- Kept minimal (4 runtime dependencies)
+- Locked via a single deterministic workspace lockfile (`bun.lock`) and enforced in CI with `bun install --frozen-lockfile`
+- Installed with third-party lifecycle scripts blocked by default via Bun's security model, explicitly allowlisted only in `trustedDependencies` (`["protobufjs"]`)
+- Regularly updated to patch vulnerabilities and scanned for known CVEs
+- Kept minimal (4 runtime dependencies, bundled via Bun's native `Bun.build` with no external bundler binary downloads)
 
 Current runtime dependencies:
 - `@grpc/grpc-js` — gRPC client (maintained by Google)
@@ -178,9 +179,9 @@ Current runtime dependencies:
 ### Package Integrity
 
 The extension is:
-- Built from source in a clean environment
+- Built from source in a clean CI environment using `bun install --frozen-lockfile` and `build.ts` (`Bun.build --production`)
 - Signed and verified by the VS Code Marketplace
-- Distributed only through official channels
+- Distributed only through official channels (VS Code Marketplace, Open VSX Registry, and GitHub Releases)
 
 ### Third-Party Components
 
