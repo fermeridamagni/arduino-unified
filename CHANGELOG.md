@@ -2,22 +2,60 @@
 
 All notable changes to the "arduino-unified" extension are documented in this file.
 
-## [Unreleased]
+## v2.0.0 - 2026-12-21
 
-### Features
-- **Board Picker, FQBN Configuration & Smart Library Quick Fix** (`14c805a`): Upgraded board picker to list all installed and installable boards (`boardListAll` / `boardSearch`), added interactive `Configure Board Options` (`cpu`, `PartitionScheme`, `CDCOnBoot`, etc.) synced live to IntelliSense, and fixed missing-header diagnostics to offer one-click library search & install.
-- **Hardened Compile & Upload Pipeline** (`ec39620`): Added concurrency locking, task cancellation, unsaved buffer compilation (`arduinoUnified.compile.saveBeforeCompile` via gRPC `source_override`), structured compiler diagnostics, and interactive OTA/user-field upload authentication.
-- **`sketch.yaml` Profiles & Cross-Project Environment Sync** (`977e846`): Added `sketch.yaml` build profile switching, environment snapshotting, automatic missing-dependency audits with one-click auto-install notifications, and `autoRecordDependencies` syncing.
-- **Activity Bar Sidebar & Examples Explorer** (`d394a2e`): Added the dedicated **Arduino Unified** Activity Bar container with 4 native tree views (*Workspace & Target*, *Quick Actions*, *Examples*, and *Connected Devices*) and safe copy-to-sketch example workflows.
-- **Package Manager Power-Up & Environment Doctor** (`522bcde`): Added version selector dropdowns, Update All, `.zip`/Git URL library installs, insert `#include`, curated one-click Board Manager URL presets (ESP32, ESP8266, RP2040, STM32, Teensy, MCUdude MiniCore, Seeed, Adafruit), `Run Environment & Connection Doctor`, and `Clean Download Cache`.
-- **Pro Serial Studio, `uPlot` Serial Plotter & Crash Decoder** (`fc493f0`): Overhauled Serial Plotter onto `uPlot` with `label:value` multi-channel parsing, added Pro Serial Studio webview with auto-reconnect and DTR/RTS board reset, and added live `addr2line` crash/backtrace decoding for ESP32, ESP8266, and ARM Cortex-M.
-- **ELF Flash/RAM Memory Analyzer & Filesystem Uploader** (`6ec13c5`): Added symbol/component-level ELF Memory Analyzer with build-to-build delta tracking and LittleFS/SPIFFS/FatFS filesystem image uploader.
-- **Board Pinout Inspector, Upgraded `@arduino` AI & Bundled MCP Server** (`a6277f4`): Added interactive `pins_arduino.h` Board Pinout Inspector, upgraded `@arduino` with multi-round tool calling (14 LM tools) and user-selected models, and added a localhost Bearer-authenticated MCP server with hardware action confirmation gates.
-- **Native Arduino TaskProvider & Serial Test Explorer** (`0666fe6`): Added native `type: "arduino"` tasks for `tasks.json` (`compile`, `upload`, `exportBinary`, `uploadFilesystem`) and AUnit/Unity serial hardware test discovery and execution in VS Code's Testing sidebar.
-- **Multi-Agent Support: Portable Agent Skill, Persistent `stdio` MCP Bridge & Setup Wizard** (`91f872b`): Added portable `skills/arduino-unified/` Agent Skill (`agentskills.io`, `contributes.chatSkills`, `npx skills add`), reload-resilient `stdio` MCP bridge (`~/.arduino-unified/mcp-bridge.js`) backed by an owner-only (`0600`) session registry (`~/.arduino-unified/mcp-sessions.json`), MCP `2025-03-26` protocol parity (16 tools including `arduino_list_ports`, programmatic `arduino_select_board`, and `arduino_memory_usage`; 4 resources; 3 workflow prompts; `contributes.mcpServerDefinitionProviders`), and the one-click `Configure AI Agents (MCP & Skills)` wizard for Claude Code, Cursor, OpenAI Codex CLI, VS Code / Copilot, Antigravity / Gemini CLI, and universal `.agents/skills` agents.
+Compared to `v1.2.0`
 
-### Build & Tooling
-- **Unified Bun Workspace & Native `Bun.build` Bundler** (`8b7b451`): Removed `pnpm` (`pnpm-lock.yaml`, duplicate `webview/pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`), `esbuild`, and `npm-run-all`; consolidated root and `webview` into a single Bun workspace (`packageManager: "bun@1.4.5"`, `trustedDependencies: ["protobufjs"]`, single `bun.lock`); replaced `esbuild.ts` with native `Bun.build` in `build.ts`; switched `watch` to native `bun run --parallel "watch:*"`; and updated CI/publish workflows, VS Code tasks/settings, `.vscodeignore`, and docs.
+### Summary
+
+Arduino Unified **v2.0.0** is a major milestone that transforms the extension into a complete embedded development environment inside VS Code and Open VSX editors. It introduces a dedicated Activity Bar sidebar, reproducible `sketch.yaml` project environments, an upgraded serial and crash-debugging suite, Flash/RAM and filesystem tooling, native Tasks and hardware Testing integration, and full multi-agent AI support via a bundled MCP server and portable Agent Skill—while consolidating the extension's own build and workspace toolchain onto Bun.
+
+#### Highlights
+
+- **Dedicated Activity Bar Sidebar & Examples Explorer**: Adds the **Arduino Unified** Activity Bar container with four native tree views (*Workspace & Target*, *Quick Actions*, *Examples*, and *Connected Devices*) plus a safe copy-to-sketch workflow for exploring board and library examples without modifying installed packages.
+- **Upgraded Board Picker, FQBN Configuration & Smart Library Quick Fix**: Expands board selection to list all installed and installable boards (`boardListAll` / `boardSearch`), adds interactive **Configure Board Options** (`cpu`, `PartitionScheme`, `CDCOnBoot`, and more) synced live to IntelliSense, and wires missing-header compiler diagnostics to one-click library search and installation.
+- **Reproducible `sketch.yaml` Profiles & Environment Sync**: Supports switching `sketch.yaml` build profiles, snapshotting active board/library environments, auditing projects automatically on open with one-click missing-dependency installation, and keeping `sketch.yaml` updated as packages are installed (`autoRecordDependencies`).
+- **Hardened Compile & Upload Pipeline**: Adds concurrency locking, task cancellation, unsaved-buffer compilation (`arduinoUnified.compile.saveBeforeCompile` via gRPC `source_override`), structured compiler diagnostics, and interactive OTA/user-field upload authentication.
+- **Package Manager Power-Up & Environment Doctor**: Adds version selection dropdowns, **Update All**, `.zip` and Git URL library installation, `#include` insertion, curated one-click Board Manager URL presets (ESP32, ESP8266, RP2040, STM32, Teensy, MCUdude MiniCore, Seeed Studio, and Adafruit), **Run Environment & Connection Doctor**, and **Clean Download Cache**.
+- **Pro Serial Studio, `uPlot` Serial Plotter & Live Crash Decoder**: Rebuilds the Serial Plotter on `uPlot` with multi-channel `label:value` parsing, introduces the **Pro Serial Studio** webview with auto-reconnect and DTR/RTS board reset, and adds live `addr2line` crash/backtrace decoding for ESP32, ESP8266, and ARM Cortex-M targets.
+- **ELF Memory Analyzer, Filesystem Uploader & Board Pinout Inspector**: Adds symbol- and component-level Flash/RAM ELF memory inspection with build-over-build delta tracking, a LittleFS/SPIFFS/FatFS filesystem image uploader, and an interactive `pins_arduino.h` Board Pinout Inspector.
+- **Native Arduino Tasks & Hardware Serial Test Explorer**: Registers a native `type: "arduino"` `TaskProvider` for `tasks.json` (`compile`, `upload`, `exportBinary`, `uploadFilesystem`) and integrates AUnit/Unity serial hardware test discovery and execution directly into VS Code's Testing sidebar.
+- **Multi-Agent AI Workflow (MCP Server, Persistent `stdio` Bridge & Portable Agent Skill)**: Upgrades `@arduino` with multi-round tool calling across 16 Language Model Tools, bundles a localhost Bearer-authenticated MCP server (`2025-03-26` protocol parity with 16 tools, 4 resources, and 3 workflow prompts) backed by a reload-resilient `stdio` bridge (`~/.arduino-unified/mcp-bridge.js`) and hardware-action confirmation gates, ships a portable `skills/arduino-unified/` Agent Skill (`contributes.chatSkills` / `agentskills.io`), and adds a one-click **Configure AI Agents (MCP & Skills)** setup wizard for Claude Code, Cursor, Codex, VS Code / Copilot, Antigravity, and Gemini CLI.
+- **Unified Bun Workspace & Native `Bun.build` Bundler**: Consolidates root and `webview` packages into a single Bun workspace (`bun@1.4.5`, single `bun.lock`) and replaces `esbuild`, `pnpm`, and `npm-run-all` with native `Bun.build` (`build.ts`) and `bun run --parallel`, alongside updated CI, publish workflows, and release tooling.
+
+#### Migration Notes
+
+- **Extension users**: No breaking changes to existing sketches, boards, or settings; the minimum VS Code version remains `>=1.107.0`.
+- **Contributors building from source**: `pnpm` (`pnpm-lock.yaml`, `pnpm-workspace.yaml`), `esbuild`, and `npm-run-all` have been removed. Install dependencies and run scripts with **Bun** (`bun install`, `bun run compile`, `bun run test:bun`).
+
+### Changes
+
+#### Features
+- feat(release): add detailed release summaries by default (9a1e856)
+- feat(ai): add portable Agent Skill, persistent stdio MCP bridge, and multi-agent setup wizard (91f872b)
+- feat(workflow): add native Arduino TaskProvider and AUnit/Unity serial Test Explorer runner (0666fe6)
+- feat(ai): add interactive board pinout inspector, upgraded @arduino tool loop, and bundled MCP server (a6277f4)
+- feat(embedded): add Flash/RAM ELF memory analyzer and LittleFS/SPIFFS filesystem uploader (6ec13c5)
+- feat(serial): overhaul Serial Plotter and add Pro Serial Studio with auto-reconnect and crash decoder (fc493f0)
+- feat(managers): add version selection, ZIP/Git installs, board URL presets, and Environment Doctor (522bcde)
+- feat(views): add Arduino Unified Activity Bar sidebar and Examples Explorer (d394a2e)
+- feat(environment): add sketch.yaml profiles, cross-project environment sync, and auto-install notifications (977e846)
+- feat(build): harden compile and upload with locking, cancellation, diagnostics, and OTA auth (ec39620)
+- feat(boards): add all-boards picker, FQBN config options, and smart header library quick fix (14c805a)
+
+#### Fixes
+- fix(test): support sketchPathOverride in uploadSketch to avoid mutating getter-only activeTextEditor (dda3310)
+
+#### Refactors
+- refactor(build): consolidate package management and bundling on Bun (8b7b451)
+
+#### Documentation
+- docs(repo): align README, changelog, and contributor docs with Bun consolidation (95692c1)
+- docs(repo): align README, security policy, changelog, workflows, and metadata with multi-agent support (67a853d)
+- docs(repo): align README, repo metadata, packaging, and CI with v2 state (ed2a1b1)
+
+#### Other Changes
+- Merge pull request #14 from fermeridamagni/fermeridamagni/feat/v2 (7038dab)
 
 ## v1.2.0 - 2026-12-14
 
@@ -164,4 +202,5 @@ Arduino Unified 1.0.0 is the first stable release of the extension.
 
 ### ♻️ Other Changes
 - Update dependencies.
+
 
