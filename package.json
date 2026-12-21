@@ -36,7 +36,10 @@
     "esp32",
     "esp8266",
     "avr",
-    "hardware"
+    "hardware",
+    "mcp",
+    "ai",
+    "agent-skills"
   ],
   "activationEvents": [
     "onLanguage:ino",

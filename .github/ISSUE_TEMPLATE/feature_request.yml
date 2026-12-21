@@ -58,7 +58,7 @@ body:
         - Serial Monitor / Studio / Plotter
         - Memory Analyzer & Filesystem
         - IntelliSense / Language Server
-        - AI Assistant & MCP Server
+        - AI Assistant, MCP Server & Agent Skills
         - Tasks & Hardware Testing
         - Debugging
         - Configuration

@@ -254,7 +254,8 @@ Write code that is **accessible, performant, type-safe, and maintainable**.
 
 ```txt
 src/
-├── ai/              # @arduino chat participant, 14 LM tools, code actions, local MCP server
+├── ai/              # @arduino chat participant, 16 LM/MCP tools, MCP server & catalog,
+│                    # session registry, stdio bridge, multi-agent setup wizard, code actions
 ├── analysis/        # ELF Flash/RAM symbol analyzer and build memory delta tracker
 ├── boards/          # Board discovery, all-boards selector, FQBN config store, pinout parser
 ├── cli/             # Arduino CLI daemon, downloader, gRPC client, and protobuf definitions
@@ -277,11 +278,15 @@ src/
 ├── webview/         # Typed host↔webview protocol, state reducer, and WebviewProvider
 └── extension.ts     # Extension entry point
 
+skills/
+└── arduino-unified/ # Portable Agent Skill (SKILL.md + references/) for cross-agent workflows
+
 webview/src/
 ├── components/      # Shared React components (package manager)
 └── panels/          # Library Explorer, Platform Manager, Serial Studio, Serial Plotter,
                      # Memory Analyzer, and Board Pinout Inspector
 
+build.ts             # Bun.build bundler producing dist/extension.js and dist/mcp-bridge.js
 test/                # Top-level unit and VS Code integration tests (+ mocks/vscode.mock.ts)
 ```
 

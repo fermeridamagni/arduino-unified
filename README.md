@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>The Complete Arduino Development Environment for VS Code</strong><br>
-  Zero-config toolchain • Real-time IntelliSense • Reproducible <code>sketch.yaml</code> workspaces • AI + MCP hardware loop
+  Zero-config toolchain • Real-time IntelliSense • Reproducible <code>sketch.yaml</code> workspaces • Multi-agent AI, MCP &amp; Agent Skills
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@
 Open the **Arduino Unified** icon in the VS Code Activity Bar to access four native tree views:
 
 - **Workspace & Target** — Active sketch, `sketch.yaml` profile, selected board, port status, clickable FQBN configuration options, and last build Flash/RAM usage summary
-- **Quick Actions** — One-click access to Compile, Upload, Serial Monitor, Serial Studio, Serial Plotter, Board/Library Managers, Memory Analyzer, Pinout Inspector, Filesystem Uploader, and Environment Doctor
+- **Quick Actions** — One-click access to Compile, Upload, Serial Monitor, Serial Studio, Serial Plotter, Board/Library Managers, Memory Analyzer, Pinout Inspector, Filesystem Uploader, Environment Doctor, and **Configure AI Agents (MCP & Skills)**
 - **Examples** — Browse built-in, platform, and installed library example sketches and safely copy any example into a new editable sketch
 - **Connected Devices** — Live USB/Serial/Network board list with quick board selection and inline Serial Monitor launch
 
@@ -90,7 +90,7 @@ Open the **Arduino Unified** icon in the VS Code Activity Bar to access four nat
 - **Filesystem Image Uploader** (`Arduino Unified: Upload Filesystem Image (LittleFS / SPIFFS)`) — Packs and flashes `data/` folders to LittleFS, SPIFFS, or FatFS partitions (parsing board partition tables automatically)
 - **Interactive Board Pinout Inspector** (`Arduino Unified: Show Board Pinout & Reference`) — Parses the selected board variant's `pins_arduino.h` to display I2C, SPI, UART, Analog, LED, and GPIO mappings along with logic voltage and pin safety warnings
 
-### 🤖 AI-Powered Assistance & Bundled MCP Server
+### 🤖 Multi-Agent AI Assistance, MCP Server & Portable Skill
 
 #### `@arduino` Chat Participant
 
@@ -133,17 +133,37 @@ Both `@arduino`/Copilot Agent Mode and external MCP agents can invoke these tool
 
 #### 🔌 Multi-Agent Support: Persistent MCP Bridge & Portable Agent Skill
 
-Arduino Unified works across **Claude Code**, **Cursor**, **OpenAI Codex CLI**, **Antigravity**, **Gemini CLI**, **GitHub Copilot**, **Windsurf**, **Cline**, and **OpenCode**:
+Arduino Unified works across **Claude Code**, **Cursor**, **OpenAI Codex CLI**, **Antigravity**, **Gemini CLI**, **GitHub Copilot**, **Windsurf**, **Cline**, and **OpenCode**—not just GitHub Copilot inside VS Code.
 
-- **One-Click Setup Wizard** — Run **`Arduino Unified: Configure AI Agents (MCP & Skills)`** (from the Command Palette or Quick Actions sidebar) to non-destructively configure MCP entries and install the portable `arduino-unified` Agent Skill for your chosen agents (workspace or global scope):
-  - **Claude Code**: `.mcp.json` / `~/.claude.json` + `.claude/skills/arduino-unified/`
-  - **Cursor**: `.cursor/mcp.json` / `~/.cursor/mcp.json` + `.cursor/skills/arduino-unified/`
-  - **OpenAI Codex CLI**: `.codex/config.toml` / `~/.codex/config.toml` + `.agents/skills/arduino-unified/`
-  - **VS Code / GitHub Copilot**: auto-registered natively via `mcpServerDefinitionProviders` + `chatSkills` (plus optional `.vscode/mcp.json` & `.github/skills/arduino-unified/`)
-  - **Antigravity / Gemini CLI**: `.gemini/settings.json` / `~/.gemini/settings.json` + `.agents/skills/arduino-unified/`
-- **Persistent Reload-Resilient `stdio` Bridge** — External agents connect through `~/.arduino-unified/mcp-bridge.js`, which discovers the live extension port and per-session Bearer token from `~/.arduino-unified/mcp-sessions.json` (`0600`). Agent connections automatically survive VS Code reloads and extension version upgrades without storing secrets in workspace files.
-- **Portable Agent Skill (`skills/arduino-unified/SKILL.md`)** — Follows the open `agentskills.io` standard and can also be installed directly from this repository via `npx skills add fermeridamagni/arduino-unified`.
-- **MCP Resources & Prompts** — Exposes 4 live resources (`arduino://board/active`, `arduino://environment`, `arduino://diagnostics`, `arduino://memory/last-build`) and 3 guided workflow prompts (`arduino_compile_and_fix`, `arduino_hardware_verify`, `arduino_sync_environment`), with opt-in confirmation prompts before flashing firmware or installing dependencies (`arduinoUnified.mcp.confirmHardwareActions`).
+##### Quick Setup
+
+1. **In VS Code (Recommended)** — Run **`Arduino Unified: Configure AI Agents (MCP & Skills)`** from the Command Palette or the **Quick Actions** sidebar to non-destructively merge MCP configs and install the portable `arduino-unified` Agent Skill for your selected agents (workspace or global scope).
+2. **Standalone Agent Skill CLI** — Install the portable `agentskills.io` skill directly from this repository into any supported agent:
+
+```bash
+npx skills add fermeridamagni/arduino-unified
+```
+
+3. **Manual Clipboard Config** — Run **`Arduino Unified: Copy Local MCP Server Config`** to copy either the **Persistent `stdio` Bridge** snippet (recommended) or the **Current Session HTTP Endpoint** snippet.
+
+##### Supported AI Agents
+
+| Agent | MCP Config Path (Workspace / Global) | Agent Skill Path | Transport & Discovery |
+| :--- | :--- | :--- | :--- |
+| **Claude Code** | `.mcp.json` / `~/.claude.json` | `.claude/skills/arduino-unified/` | Persistent `stdio` bridge (`mcpServers`) |
+| **Cursor** | `.cursor/mcp.json` / `~/.cursor/mcp.json` | `.cursor/skills/arduino-unified/` | Persistent `stdio` bridge (`mcpServers`) |
+| **OpenAI Codex CLI** | `.codex/config.toml` / `~/.codex/config.toml` | `.agents/skills/arduino-unified/` | Persistent `stdio` bridge (`[mcp_servers.arduino-unified]`) |
+| **VS Code / GitHub Copilot** | Native `mcpServerDefinitionProviders` (+ optional `.vscode/mcp.json`) | Native `chatSkills` (+ optional `.github/skills/arduino-unified/`) | Auto-registered HTTP MCP + bundled `SKILL.md` |
+| **Antigravity / Gemini CLI** | `.gemini/settings.json` / `~/.gemini/settings.json` | `.agents/skills/arduino-unified/` | Persistent `stdio` bridge (`mcpServers`) |
+| **Windsurf / Cline / Roo / OpenCode** | Generic `stdio` JSON snippet (copied by wizard) | `.agents/skills/arduino-unified/` | Persistent `stdio` bridge (`mcpServers`) |
+
+##### How Persistence & Safety Work
+
+- **Reload-Resilient `stdio` Bridge** — On activation, Arduino Unified syncs its standalone zero-dependency bridge to `~/.arduino-unified/mcp-bridge.js` and publishes live window port/token metadata to `~/.arduino-unified/mcp-sessions.json` (`0600`). External agents stay connected across VS Code reloads and extension version upgrades without storing Bearer tokens in workspace files.
+- **Portable Agent Skill (`skills/arduino-unified/`)** — Bundles `SKILL.md` plus modular reference guides (`references/mcp-tools.md`, `references/hardware-workflows.md`, `references/sketch-yaml.md`) teaching agents pinout/voltage safety checks, compile-flash-serial loops, crash decoding, and `sketch.yaml` management.
+- **MCP Resources (4)** — `arduino://board/active`, `arduino://environment`, `arduino://diagnostics`, and `arduino://memory/last-build`.
+- **MCP Prompts (3)** — `arduino_compile_and_fix`, `arduino_hardware_verify`, and `arduino_sync_environment`.
+- **Hardware Safety Gate** — Flashing firmware (`arduino_upload`) and auto-installing `sketch.yaml` dependencies (`arduino_sync_environment`) prompt for user confirmation inside VS Code by default (`arduinoUnified.mcp.confirmHardwareActions`).
 
 #### 💡 Smart Code Actions
 
@@ -186,6 +206,7 @@ On first activation in an Arduino workspace (or when opening a `.ino`/`.pde` fil
 3. **Compile**: Click the `✓` icon in the editor title bar or run `Arduino Unified: Compile Sketch`.
 4. **Upload**: Click the `↑` icon in the editor title bar or run `Arduino Unified: Upload Sketch`.
 5. **Monitor & Plot**: Click the `🔌` or `📈` icons in the editor title bar, or launch `Arduino Unified: Open Serial Studio`.
+6. **Connect AI Agents (Optional)**: Run `Arduino Unified: Configure AI Agents (MCP & Skills)` to set up Claude Code, Cursor, Codex CLI, Antigravity, Gemini CLI, or Copilot with the persistent `stdio` MCP bridge and portable `arduino-unified` Agent Skill (or run `npx skills add fermeridamagni/arduino-unified`).
 
 ### Example `tasks.json` Integration
 
@@ -252,7 +273,7 @@ All settings are namespaced under `arduinoUnified.*`:
   "arduinoUnified.environment.autoCheck": true,
   "arduinoUnified.environment.autoRecordDependencies": "prompt", // "prompt" | "always" | "never"
 
-  // Local MCP Server & Hardware Testing
+  // Local MCP Server, Persistent stdio Bridge & Hardware Testing
   "arduinoUnified.mcp.enabled": true,
   "arduinoUnified.mcp.confirmHardwareActions": true,
   "arduinoUnified.testing.timeoutMs": 30000,
@@ -312,12 +333,17 @@ Open **Board Manager** → **Manage Board URLs** to enable curated official pack
 
 ```txt
 ┌─────────────────────────────────────────────────────────────────────────┐
+│     External AI Agents (Claude Code, Cursor, Codex, Antigravity…)       │
+│  skills/arduino-unified/SKILL.md  •  ~/.arduino-unified/mcp-bridge.js   │
+└──────────────────────────────────────────────┬──────────────────────────┘
+                                               │ stdio ↔ 127.0.0.1 HTTP
+┌──────────────────────────────────────────────▼──────────────────────────┐
 │                          VS Code Extension Host                         │
 │                                                                         │
 │  ┌──────────────┐  ┌───────────────┐  ┌──────────────┐  ┌────────────┐ │
 │  │ Activity Bar │  │ React/Vite    │  │ @arduino AI  │  │ Tasks &    │ │
-│  │ TreeViews &  │  │ Webviews (6)  │  │ 14 Tools &   │  │ Serial     │ │
-│  │ Commands     │  │ (uPlot, etc.) │  │ Local MCP    │  │ TestRunner │ │
+│  │ TreeViews &  │  │ Webviews (6)  │  │ 16 Tools,    │  │ Serial     │ │
+│  │ Commands     │  │ (uPlot, etc.) │  │ MCP & Skill  │  │ TestRunner │ │
 │  └──────┬───────┘  └───────┬───────┘  └──────┬───────┘  └─────┬──────┘ │
 │         └──────────────────┴────────┬────────┴────────────────┘        │
 │                                     │                                   │
@@ -345,7 +371,7 @@ Open **Board Manager** → **Manage Board URLs** to enable curated official pack
 - **gRPC Communication** — Type-safe protobuf client communicating with a local `arduino-cli` daemon
 - **Language Server Integration** — Auto-managed `arduino-language-server` + `clangd` backed by `vscode-languageclient`
 - **React 19 + Vite Webviews** — Six panels: Library Explorer, Board/Platform Manager, Pro Serial Studio, `uPlot` Serial Plotter, ELF Memory Analyzer, and Board Pinout Inspector
-- **AI & Localhost MCP Server** — `@arduino` chat participant, 14 Language Model Tools, and a Bearer-token-protected `127.0.0.1` MCP endpoint
+- **Multi-Agent AI, MCP & Agent Skill** — `@arduino` chat participant, 16 Language Model & MCP tools, 4 resources, 3 workflow prompts, persistent reload-resilient `stdio` MCP bridge (`~/.arduino-unified/mcp-bridge.js`), portable `skills/arduino-unified/` Agent Skill (`agentskills.io` + `contributes.chatSkills`), and one-click multi-agent setup wizard
 - **Reproducible Workspace Engine** — `sketch.yaml` profile parser, environment auditor, and one-click dependency sync
 
 ---

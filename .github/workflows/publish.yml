@@ -48,8 +48,10 @@ jobs:
       - name: Verify build output
         run: |
           ls -lh dist/
-          echo "Extension bundle size:"
-          du -h dist/extension.js
+          echo "Bundle sizes:"
+          du -h dist/extension.js dist/mcp-bridge.js
+          test -f dist/mcp-bridge.js
+          test -f skills/arduino-unified/SKILL.md
 
       - name: Get package info
         id: package

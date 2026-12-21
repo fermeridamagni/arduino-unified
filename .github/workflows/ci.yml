@@ -6,6 +6,7 @@ on:
     paths:
       - "src/**/*.ts"
       - "test/**/*.ts"
+      - "skills/**"
       - "webview/**/*.ts"
       - "webview/**/*.tsx"
       - "package.json"
@@ -22,6 +23,7 @@ on:
     paths:
       - "src/**/*.ts"
       - "test/**/*.ts"
+      - "skills/**"
       - "webview/**/*.ts"
       - "webview/**/*.tsx"
       - "package.json"
